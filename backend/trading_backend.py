@@ -10392,11 +10392,13 @@ def _scan_ema200_distance(ticker: str) -> dict:
     # cez /api/diagnostics/ema200: na rovnakom 522-týždňovom okne dal yfinance
     # EMA200 77.44 a eToro 83.72 — 7.5 % rozdiel, ktorý nerobí dĺžka histórie,
     # ale samotné dáta. eToro je referencia, lebo na ňom sa obchoduje a ten
-    # graf používateľ vidí. refresh=0: pre weekly EMA200 je pár dní starý
-    # tail bezvýznamný a bulk sken nemá dôvod ťahať proxy pri každom tickeri.
+    # graf používateľ vidí. refresh=1 (2026-11-30): refresh=0 je čistá cache
+    # bez ohľadu na vek, takže tituly, ktorých graf nikto neotvoril, mali tail
+    # starý aj týždne — nočný sken 27. 11. hlásil týždenné udalosti z 8. 11.
+    # refresh=1 dotiahne len chýbajúci chvost a pri čerstvej cache nevolá proxy.
     source = "etoro"
     raw_w = _candles_to_frame(
-        _etoro_display_candles(ticker, "1wk", _FULL_HISTORY_CANDLES, refresh=0))
+        _etoro_display_candles(ticker, "1wk", _FULL_HISTORY_CANDLES, refresh=1))
     if raw_w is None or len(raw_w) < 200:
         # Ticker mimo eToro univerza (DIP import obsahuje aj netradovateľné) —
         # radšej yfinance a viditeľná značka než prázdny riadok.
