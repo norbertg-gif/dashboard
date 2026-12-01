@@ -909,6 +909,7 @@ function updateChartLiveBadges(id) {
   } else if (oldOrderBadge && !orderHtml) {
     oldOrderBadge.remove();
   }
+  refreshEntryLineTitles(r);
   applyChartPortfolioFlag(id);
 }
 // ── PANEL TICKER SEARCH DROPDOWN ──────────────────────────────────────────────
@@ -2430,6 +2431,43 @@ function applyDockAnalystTarget(id, symbol, r) {
   }).catch(() => {});
 }
 
+const ENTRY_LINE_LABEL_MAX = 12;
+
+// "Long +$0.38 (+1.61%)" — rovnaký tvar ako eToro. P/L je live odhad
+// (`_livePnl`, patchovaný WS tickmi), snapshot `pnl` je záloha.
+function entryLineTitle(pos, acct, withLabel = true) {
+  const mark = acct === '2' ? '● ' : '';
+  if (!withLabel) return mark.trim();
+  const pnl = Number(pos?._livePnl ?? pos?.pnl);
+  if (!Number.isFinite(pnl)) return mark.trim();
+  const side = pos?.isBuy === false ? 'Short' : 'Long';
+  const amount = Number(pos?.amount);
+  const sign = pnl >= 0 ? '+' : '−';
+  let text = `${mark}${side} ${sign}$${Math.abs(pnl).toFixed(2)}`;
+  if (Number.isFinite(amount) && amount > 0) {
+    const pct = pnl / amount * 100;
+    text += ` (${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(2)}%)`;
+  }
+  return text;
+}
+
+function refreshEntryLineTitles(r) {
+  for (const pl of (r?.entryPriceLines || [])) {
+    if (!pl?._etoroPos) continue;
+    const pos = pl._etoroPos;
+    const pnl = Number(pos._livePnl ?? pos.pnl);
+    const title = entryLineTitle(pos, pl._etoroAcct, pl._etoroLabel);
+    const opts = {};
+    if (title !== pl._lastTitle) { opts.title = title; pl._lastTitle = title; }
+    if (Number.isFinite(pnl)) {
+      const colors = ACCT_COLORS[pl._etoroAcct] || ACCT_COLORS['1'];
+      const color = pnl >= 0 ? colors.profitDim : colors.lossDim;
+      if (color !== pl._lastColor) { opts.color = color; pl._lastColor = color; }
+    }
+    if (Object.keys(opts).length) { try { pl.applyOptions(opts); } catch (e) {} }
+  }
+}
+
 async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
   const priceScale = opts.priceScale !== false;
   // Vymaž staré price lines
@@ -2487,7 +2525,7 @@ async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
   const allPositions = [];
   for (const acct of accts) {
     const pos = etoroPositionsAll[acct].filter(p => p.symbol === symbol);
-    pos.forEach(p => allPositions.push({ ...p, _acct: acct }));
+    pos.forEach(p => allPositions.push({ ...p, _acct: acct, _src: p }));
   }
 
   if (!allPositions.length) {
@@ -2498,7 +2536,12 @@ async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
 
   const lastClose = chartData.length ? chartData[chartData.length - 1].close : null;
 
-  // Price lines per pozícia (farebne odlíšené podľa účtu)
+  // Price lines per pozícia (farebne odlíšené podľa účtu). Štítok so stavom
+  // pozície sa kreslí v ploche grafu pri pravom okraji (`title`), nie na osi
+  // (`axisLabelVisible:false`), aby neprekrýval aktuálne hodnoty na cenovej osi.
+  // Pri veľkom počte tranží (napr. 78× TRX) by sa štítky zliali do nečitateľnej
+  // kopy, preto sa vtedy kreslia len čiary a súhrn ostáva v badge panela.
+  const labelEntries = allPositions.length <= ENTRY_LINE_LABEL_MAX;
   for (const pos of priceScale ? allPositions : []) {
     if (!pos.openRate) continue;
     const colors = ACCT_COLORS[pos._acct];
@@ -2511,9 +2554,12 @@ async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
         lineWidth:        1,
         lineStyle:        LightweightCharts.LineStyle.Dashed,
         axisLabelVisible: false,
-        title:            pos._acct === '2' ? '●' : '',
+        title:            entryLineTitle(pos._src || pos, pos._acct, labelEntries),
       });
       r.entryPriceLines.push(pl);
+      pl._etoroPos = pos._src || pos;
+      pl._etoroAcct = pos._acct;
+      pl._etoroLabel = labelEntries;
     } catch(e) {}
   }
 
