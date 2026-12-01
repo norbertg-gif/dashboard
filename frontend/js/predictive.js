@@ -291,11 +291,70 @@ function pc_levelAutoscaleProvider(baseImplementation) {
 // cieľom analytikov a aktuálnou cenou dáva jedna os tri úrovne naraz.
 // Váži sa jednotkami cez OBA účty — je to jedna pozícia v jednom titule, bez
 // ohľadu na to, cez ktorý účet vznikla.
+// Jednotlivé pozície so štítkom P/L — rovnaká vrstva ako v Grafoch
+// (`refreshEntryLineTitles` / primitive z charts.js). V Analytike je to tlačidlo
+// POZÍCIE v riadku indikátorov, predvolene VYPNUTÉ (používateľ tu sleduje iné veci).
+// Držiaky imitujú `registry[id]`, aby sa dal zdieľaný kód použiť bez úprav.
+const pc_posHolders = { weekly: { entryPriceLines: [] }, daily: { entryPriceLines: [] } };
+
+function pc_applyPositionLines() {
+  const sym = typeof pc_currentTicker === 'function' ? String(pc_currentTicker() || '').toUpperCase() : '';
+  for (const view of ['weekly', 'daily']) {
+    const holder = pc_posHolders[view];
+    for (const pl of holder.entryPriceLines) {
+      try { holder.candleSeries?.removePriceLine(pl); } catch (e) {}
+    }
+    holder.entryPriceLines = [];
+    if (typeof refreshEntryLineTitles === 'function') refreshEntryLineTitles(holder);
+
+    const enabled = (view === 'weekly' ? pc_weeklyIndicators : pc_dailyIndicators).positions;
+    // Pri Heikin Ashi je os prepočítaná — čiara na reálnej cene by sedela zle.
+    const series = view === 'weekly' ? pc_realSeries : (pc_dailyHaEnabled ? null : pc_dailyMainSeries);
+    holder.candleSeries = series;
+    if (!enabled || !series || !sym || typeof etoroPositionsAll === 'undefined') continue;
+
+    const positions = [];
+    for (const acct of ['1', '2']) {
+      for (const pos of (etoroPositionsAll[acct] || [])) {
+        if (pos.symbol === sym && Number(pos.openRate) > 0) positions.push({ pos, acct });
+      }
+    }
+    const labelEntries = positions.length <= ENTRY_LINE_LABEL_MAX;
+    for (const { pos, acct } of positions) {
+      const colors = ACCT_COLORS[acct] || ACCT_COLORS['1'];
+      const pnl = Number(pos._livePnl ?? pos.pnl);
+      try {
+        const pl = series.createPriceLine({
+          price:            Number(pos.openRate),
+          color:            Number.isFinite(pnl) && pnl < 0 ? colors.lossDim : colors.profitDim,
+          lineWidth:        1,
+          lineStyle:        LightweightCharts.LineStyle.Dashed,
+          axisLabelVisible: false,
+          title:            '',
+        });
+        pl._etoroPos = pos;
+        pl._etoroAcct = acct;
+        pl._etoroLabel = labelEntries;
+        holder.entryPriceLines.push(pl);
+      } catch (e) {}
+    }
+    refreshEntryLineTitles(holder);
+  }
+}
+
+function pc_refreshPositionLabels() {
+  if (typeof refreshEntryLineTitles !== 'function') return;
+  for (const holder of Object.values(pc_posHolders)) {
+    if (holder.entryPriceLines.length) refreshEntryLineTitles(holder);
+  }
+}
+
 function pc_applyEntryPriceLine() {
   for (const entry of pc_entryPriceLines) {
     try { entry.series.removePriceLine(entry.line); } catch (e) {}
   }
   pc_entryPriceLines = [];
+  pc_applyPositionLines();
 
   const sym = typeof pc_currentTicker === 'function' ? pc_currentTicker() : null;
   if (!sym || typeof etoroPositionsAll === 'undefined') return;
@@ -473,7 +532,7 @@ let pc_oTenkan = null, pc_oKijun = null;
 let pc_oKumoA = null, pc_oKumoB = null;
 let pc__kumoAreaSeries = [];
 // Subpanel
-const PC_INDICATOR_KEYS = ['ema10', 'ema20', 'ema50', 'ema200', 'ichimoku', 'rsi', 'adx', 'macd', 'consensus', 'events'];
+const PC_INDICATOR_KEYS = ['ema10', 'ema20', 'ema50', 'ema200', 'ichimoku', 'rsi', 'adx', 'macd', 'consensus', 'events', 'positions'];
 const PC_SUBPANEL_KEYS = ['rsi', 'adx', 'macd', 'consensus'];
 const PC_WEEKLY_INDICATORS_KEY = 'pc_weekly_indicators';
 const PC_DAILY_INDICATORS_KEY = 'pc_daily_indicators';
@@ -489,12 +548,12 @@ function pc_loadIndicatorState(key, defaults) {
 
 let pc_weeklyIndicators = pc_loadIndicatorState(PC_WEEKLY_INDICATORS_KEY, {
   ema10:false, ema20:false, ema50:false, ema200:false, ichimoku:false,
-  rsi:false, adx:false, macd:false, consensus:false, events:false,
+  rsi:false, adx:false, macd:false, consensus:false, events:false, positions:false,
   vp:isAdvancedUiMode() && localStorage.getItem('pc_vp_enabled') === '1',
 });
 let pc_dailyIndicators = pc_loadIndicatorState(PC_DAILY_INDICATORS_KEY, {
   ema10:false, ema20:true, ema50:false, ema200:false, ichimoku:true,
-  rsi:false, adx:false, macd:false, consensus:false, events:false,
+  rsi:false, adx:false, macd:false, consensus:false, events:false, positions:false,
 });
 const pc_subpanels = {
   weekly: { syncing:false, rsi:null, adx:null, macd:null, consensus:null },
@@ -2184,7 +2243,7 @@ function pc_syncIndicatorButtons() {
     for (const key of keys) {
       const btn = document.getElementById(`pc-${view}-${key}`);
       if (!btn) continue;
-      const activeClass = key.startsWith('ema') || key === 'vp' ? 'active-ema'
+      const activeClass = key.startsWith('ema') || key === 'vp' || key === 'positions' ? 'active-ema'
         : key === 'ichimoku' ? 'active-ichimoku' : `active-${key}`;
       btn.classList.toggle(activeClass, !!state[key]);
       btn.setAttribute('aria-pressed', state[key] ? 'true' : 'false');
@@ -2216,6 +2275,7 @@ function pc_toggleIndicator(view, key) {
     if (view === 'weekly' && key === 'vp') pc_applyVolumeProfile();
     return;
   }
+  if (key === 'positions') { pc_applyPositionLines(); return; }
   if (key === 'events') {
     if (state.events) {
       if (pc_chartEventsTicker === String(pc_lastData.ticker || '').toUpperCase()) pc_applyMainChartMarkers();

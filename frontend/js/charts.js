@@ -2463,7 +2463,7 @@ class EntryLabelsPrimitive {
     if (key === this._key) return;
     this._key = key;
     this._items = items;
-    this._request?.();
+    try { this._request?.(); } catch (e) {}   // séria mohla zaniknúť s grafom
   }
   updateAllViews() {}
   paneViews() {

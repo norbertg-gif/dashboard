@@ -10,7 +10,7 @@
 <link rel="icon" type="image/png" href="/lizard-icon.png?v=20260703-lizard2">
 <script src="https://unpkg.com/lightweight-charts@5.2.0/dist/lightweight-charts.standalone.production.js"></script>
 
-<link rel="stylesheet" href="/dashboard.css?v=20261201-235008">
+<link rel="stylesheet" href="/dashboard.css?v=20261201-235936">
 </head>
 <body data-main-tab="home">
 
@@ -306,6 +306,7 @@
         <button id="pc-weekly-macd" class="ind-btn" onclick="pc_toggleIndicator('weekly','macd')">MACD</button>
         <button id="pc-weekly-consensus" class="ind-btn" onclick="pc_toggleIndicator('weekly','consensus')">ZHODA</button>
         <button id="pc-weekly-events" class="ind-btn" onclick="pc_toggleIndicator('weekly','events')">UDALOSTI</button>
+        <button id="pc-weekly-positions" class="ind-btn" title="Moje pozície so ziskom/stratou" onclick="pc_toggleIndicator('weekly','positions')">POZÍCIE</button>
         <button id="pc-weekly-vp" class="ind-btn advanced-only" onclick="pc_toggleIndicator('weekly','vp')">VOL PROFILE</button>
       </div>
       <div class="p-inds pc-indicator-row" id="pcDailyIndicatorRow" style="display:none;">
@@ -319,6 +320,7 @@
         <button id="pc-daily-macd" class="ind-btn" onclick="pc_toggleIndicator('daily','macd')">MACD</button>
         <button id="pc-daily-consensus" class="ind-btn" onclick="pc_toggleIndicator('daily','consensus')">ZHODA</button>
         <button id="pc-daily-events" class="ind-btn" onclick="pc_toggleIndicator('daily','events')">UDALOSTI</button>
+        <button id="pc-daily-positions" class="ind-btn" title="Moje pozície so ziskom/stratou" onclick="pc_toggleIndicator('daily','positions')">POZÍCIE</button>
       </div>
       <div class="chart-body" style="position:relative;">
         <div id="realChart" style="position:absolute;inset:0;"></div>
@@ -588,17 +590,17 @@
       </div>
     </form>
   </dialog>
-  <script src="/js/core.js?v=20261201-235008"></script>
+  <script src="/js/core.js?v=20261201-235936"></script>
   <script src="/js/live.js?v=20261110-162532"></script>
-  <script src="/js/portfolio.js?v=20261201-235008"></script>
-  <script src="/js/watchlist.js?v=20261201-235008"></script>
+  <script src="/js/portfolio.js?v=20261201-235936"></script>
+  <script src="/js/watchlist.js?v=20261201-235936"></script>
   <script src="/js/scanner-table-sort.js?v=20261110-162532"></script>
-  <script src="/js/scanner.js?v=20261201-235008"></script>
-  <script src="/js/predictive.js?v=20261201-235008"></script>
+  <script src="/js/scanner.js?v=20261201-235936"></script>
+  <script src="/js/predictive.js?v=20261201-235936"></script>
   <script src="/js/verdict.js?v=20261110-162532"></script>
-  <script src="/js/home.js?v=20261201-235008"></script>
-  <script src="/js/newsfeed.js?v=20261201-235008"></script>
-  <script src="/js/charts.js?v=20261201-235008"></script>
-  <script src="/js/main.js?v=20261201-235008"></script>
+  <script src="/js/home.js?v=20261201-235936"></script>
+  <script src="/js/newsfeed.js?v=20261201-235936"></script>
+  <script src="/js/charts.js?v=20261201-235936"></script>
+  <script src="/js/main.js?v=20261201-235936"></script>
 </body>
 </html>

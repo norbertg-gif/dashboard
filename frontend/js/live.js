@@ -166,6 +166,7 @@ function updatePositionRowsWithLive(rows, sym, livePrice, priceObj) {
 function applyPredictiveLivePrice(sym, livePrice) {
   const activeSym = (document.getElementById('tickerInput')?.value || '').trim().toUpperCase();
   if (!activeSym || activeSym !== sym || !pc_lastData) return;
+  if (typeof pc_refreshPositionLabels === 'function') pc_refreshPositionLabels();
   const daily = pc_lastData.daily_candles;
   if (Array.isArray(daily) && daily.length) {
     const last = daily[daily.length - 1];
