@@ -2512,8 +2512,18 @@ function entryLabelsPrimitive(r) {
   return prim;
 }
 
+// Vypínač štítkov (lišta Grafov). Vypína len text, čiary vstupov ostávajú.
+function entryLabelsEnabled() {
+  try { return localStorage.getItem('td_entry_labels') !== '0'; } catch (e) { return true; }
+}
+function toggleEntryLabels(el) {
+  try { localStorage.setItem('td_entry_labels', el.checked ? '1' : '0'); } catch (e) {}
+  for (const r of Object.values(registry)) refreshEntryLineTitles(r);
+}
+
 function refreshEntryLineTitles(r) {
   const items = [];
+  const showLabels = entryLabelsEnabled();
   for (const pl of (r?.entryPriceLines || [])) {
     if (!pl?._etoroPos) continue;
     const pos = pl._etoroPos;
@@ -2523,7 +2533,7 @@ function refreshEntryLineTitles(r) {
       const color = pnl >= 0 ? colors.profitDim : colors.lossDim;
       if (color !== pl._lastColor) { try { pl.applyOptions({ color }); } catch (e) {} pl._lastColor = color; }
     }
-    if (!pl._etoroLabel) continue;
+    if (!pl._etoroLabel || !showLabels) continue;
     const text = entryLineTitle(pos, pl._etoroAcct, true);
     if (!text) continue;
     items.push({

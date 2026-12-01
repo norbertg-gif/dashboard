@@ -100,6 +100,8 @@ function submitTickerPalette(event) {
   try {
     const noCrypto = document.getElementById('chart-set-no-crypto');
     if (noCrypto) noCrypto.checked = localStorage.getItem('td_set_no_crypto') !== '0';
+    const entryLabels = document.getElementById('chart-entry-labels');
+    if (entryLabels) entryLabels.checked = entryLabelsEnabled();
   } catch (e) {}
   // Snapshot portfólia sa periodicky obnoví, aby sa živý odhad nemohol
   // rozísť s eToro (nameraný drift +$37 pri extrapolácii bez resyncu).
