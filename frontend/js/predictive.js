@@ -2275,7 +2275,15 @@ function pc_toggleIndicator(view, key) {
     if (view === 'weekly' && key === 'vp') pc_applyVolumeProfile();
     return;
   }
-  if (key === 'positions') { pc_applyPositionLines(); return; }
+  if (key === 'positions') {
+    pc_applyPositionLines();
+    // Po zapnutí ešte nemusia byť pozície načítané — dotiahni a dokresli.
+    if (state.positions && typeof loadPositionsForAccount === 'function') {
+      Promise.all(['1', '2'].map(acct => positionsStale(acct) ? loadPositionsForAccount(acct) : null))
+        .then(() => pc_applyPositionLines()).catch(() => {});
+    }
+    return;
+  }
   if (key === 'events') {
     if (state.events) {
       if (pc_chartEventsTicker === String(pc_lastData.ticker || '').toUpperCase()) pc_applyMainChartMarkers();
@@ -3453,6 +3461,9 @@ async function loadData(reoptimize = false, forceRefresh = false) {
         renderCharts(pc_lastData);
         if (pc_currentView === 'daily') renderDailyMain(pc_lastData);
       }
+      // Pozície mohol medzitým dotiahnuť iný modul (bez re-renderu Analytiky) —
+      // čiary POZÍCIE sa preto dokreslia vždy, keď sú dáta k dispozícii.
+      if (pc_lastData && seq === pcLoadSeq) pc_applyPositionLines();
     })();
     pc_renderSidebar(data);
     status.textContent = `✓ ${ticker} · ${data.candles.length} weekly sviečok`;
