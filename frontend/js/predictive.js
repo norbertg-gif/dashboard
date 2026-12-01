@@ -295,7 +295,11 @@ function pc_levelAutoscaleProvider(baseImplementation) {
 // (`refreshEntryLineTitles` / primitive z charts.js). V Analytike je to tlačidlo
 // POZÍCIE v riadku indikátorov, predvolene VYPNUTÉ (používateľ tu sleduje iné veci).
 // Držiaky imitujú `registry[id]`, aby sa dal zdieľaný kód použiť bez úprav.
-const pc_posHolders = { weekly: { entryPriceLines: [] }, daily: { entryPriceLines: [] } };
+const PC_POSITION_LABEL_OFFSET = 130;
+const pc_posHolders = {
+  weekly: { entryPriceLines: [], ignoreGlobalLabelToggle: true, labelRightOffset: PC_POSITION_LABEL_OFFSET },
+  daily:  { entryPriceLines: [], ignoreGlobalLabelToggle: true, labelRightOffset: PC_POSITION_LABEL_OFFSET },
+};
 
 function pc_applyPositionLines() {
   const sym = typeof pc_currentTicker === 'function' ? String(pc_currentTicker() || '').toUpperCase() : '';

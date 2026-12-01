@@ -2489,7 +2489,9 @@ class EntryLabelsPrimitive {
         ctx.textBaseline = 'middle';
         for (const row of rows) {
           const w = Math.ceil(ctx.measureText(row.text).width) + 10;
-          const x = mediaSize.width - w - 4;
+          // rightOffset: v Analytike sú pri pravom okraji štítky EMA, cieľa
+          // analytikov a priemerného vstupu — naše štítky idú vľavo od nich.
+          const x = mediaSize.width - w - 4 - (self.rightOffset || 0);
           const top = row.y - h / 2 - (h / 2) - 1;   // nad čiarou, nie cez ňu
           ctx.fillStyle = row.bg;
           ctx.fillRect(x, top, w, h - 2);
@@ -2506,6 +2508,7 @@ function entryLabelsPrimitive(r) {
   if (!r?.candleSeries) return null;
   if (r._entryLabelPrim && r._entryLabelPrimSeries === r.candleSeries) return r._entryLabelPrim;
   const prim = new EntryLabelsPrimitive();
+  prim.rightOffset = r.labelRightOffset || 0;
   try { r.candleSeries.attachPrimitive(prim); } catch (e) { return null; }
   r._entryLabelPrim = prim;
   r._entryLabelPrimSeries = r.candleSeries;
@@ -2523,7 +2526,8 @@ function toggleEntryLabels(el) {
 
 function refreshEntryLineTitles(r) {
   const items = [];
-  const showLabels = entryLabelsEnabled();
+  // Analytika má vlastné tlačidlo a globálny vypínač Grafov ju neovplyvňuje.
+  const showLabels = r?.ignoreGlobalLabelToggle ? true : entryLabelsEnabled();
   for (const pl of (r?.entryPriceLines || [])) {
     if (!pl?._etoroPos) continue;
     const pos = pl._etoroPos;
@@ -2544,6 +2548,7 @@ function refreshEntryLineTitles(r) {
     });
   }
   const prim = items.length || r?._entryLabelPrim ? entryLabelsPrimitive(r) : null;
+  if (prim) prim.rightOffset = r.labelRightOffset || 0;
   prim?.setItems(items);
 }
 
@@ -2571,6 +2576,8 @@ async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
   // Grafov zámerne NEJDE — tam je informácií dosť a panelov býva otvorených
   // veľa naraz, takže by to znamenalo insights fetch pre každý z nich.
   if (id === dockPanelId && priceScale) applyDockAnalystTarget(id, symbol, r);
+  // V docku je pri pravom okraji štítok „Cieľ“ — štítky pozícií idú vľavo od neho.
+  r.labelRightOffset = id === dockPanelId ? 60 : 0;
 
   // Načítaj pozície pre oba účty ak ešte nie sú, alebo ak je cache staršia než ETORO_POSITIONS_TTL_MS
   // (rovnaký fetch dopĺňa aj etoroOrdersAll — žiadne extra volanie)
