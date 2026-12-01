@@ -2451,21 +2451,90 @@ function entryLineTitle(pos, acct, withLabel = true) {
   return text;
 }
 
+// Štítky vstupov kreslí vlastný primitive v ploche grafu. LWC `title` cenovej
+// čiary sa zobrazí LEN spolu so štítkom na cenovej osi (axisLabelVisible), ktorý
+// by prekryl hodnoty osi — overené naživo, text bol nastavený, ale neviditeľný.
+class EntryLabelsPrimitive {
+  constructor() { this._items = []; this._series = null; this._request = null; }
+  attached({ series, requestUpdate }) { this._series = series; this._request = requestUpdate; }
+  detached() { this._series = null; this._request = null; }
+  setItems(items) {
+    const key = JSON.stringify(items);
+    if (key === this._key) return;
+    this._key = key;
+    this._items = items;
+    this._request?.();
+  }
+  updateAllViews() {}
+  paneViews() {
+    const self = this;
+    return [{ zOrder: () => 'top', renderer: () => ({ draw(target) {
+      const series = self._series;
+      if (!series || !self._items.length) return;
+      target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+        const rows = [];
+        for (const it of self._items) {
+          const y = series.priceToCoordinate(it.price);
+          if (y == null || !Number.isFinite(y) || y < 0 || y > mediaSize.height) continue;
+          rows.push({ ...it, y });
+        }
+        rows.sort((a, b) => a.y - b.y);
+        // Štítky na blízkych cenách sa odsunú pod seba, nech sa neprekrývajú.
+        const h = 15;
+        for (let i = 1; i < rows.length; i++) {
+          if (rows[i].y - rows[i - 1].y < h) rows[i].y = rows[i - 1].y + h;
+        }
+        ctx.save();
+        ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.textBaseline = 'middle';
+        for (const row of rows) {
+          const w = Math.ceil(ctx.measureText(row.text).width) + 10;
+          const x = mediaSize.width - w - 4;
+          const top = row.y - h / 2 - (h / 2) - 1;   // nad čiarou, nie cez ňu
+          ctx.fillStyle = row.bg;
+          ctx.fillRect(x, top, w, h - 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(row.text, x + 5, top + (h - 2) / 2);
+        }
+        ctx.restore();
+      });
+    } }) }];
+  }
+}
+
+function entryLabelsPrimitive(r) {
+  if (!r?.candleSeries) return null;
+  if (r._entryLabelPrim && r._entryLabelPrimSeries === r.candleSeries) return r._entryLabelPrim;
+  const prim = new EntryLabelsPrimitive();
+  try { r.candleSeries.attachPrimitive(prim); } catch (e) { return null; }
+  r._entryLabelPrim = prim;
+  r._entryLabelPrimSeries = r.candleSeries;
+  return prim;
+}
+
 function refreshEntryLineTitles(r) {
+  const items = [];
   for (const pl of (r?.entryPriceLines || [])) {
     if (!pl?._etoroPos) continue;
     const pos = pl._etoroPos;
     const pnl = Number(pos._livePnl ?? pos.pnl);
-    const title = entryLineTitle(pos, pl._etoroAcct, pl._etoroLabel);
-    const opts = {};
-    if (title !== pl._lastTitle) { opts.title = title; pl._lastTitle = title; }
+    const colors = ACCT_COLORS[pl._etoroAcct] || ACCT_COLORS['1'];
     if (Number.isFinite(pnl)) {
-      const colors = ACCT_COLORS[pl._etoroAcct] || ACCT_COLORS['1'];
       const color = pnl >= 0 ? colors.profitDim : colors.lossDim;
-      if (color !== pl._lastColor) { opts.color = color; pl._lastColor = color; }
+      if (color !== pl._lastColor) { try { pl.applyOptions({ color }); } catch (e) {} pl._lastColor = color; }
     }
-    if (Object.keys(opts).length) { try { pl.applyOptions(opts); } catch (e) {} }
+    if (!pl._etoroLabel) continue;
+    const text = entryLineTitle(pos, pl._etoroAcct, true);
+    if (!text) continue;
+    items.push({
+      price: Number(pos.openRate),
+      text,
+      // Tmavšie odtiene než čiary: biely text musí byť čitateľný. Účet 2 nesie ● v texte.
+      bg: Number.isFinite(pnl) && pnl < 0 ? '#b3263fdd' : '#13804fdd',
+    });
   }
+  const prim = items.length || r?._entryLabelPrim ? entryLabelsPrimitive(r) : null;
+  prim?.setItems(items);
 }
 
 async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
@@ -2529,6 +2598,7 @@ async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
   }
 
   if (!allPositions.length) {
+    refreshEntryLineTitles(r);
     setSeriesMarkers(r.candleSeries, combinedChartMarkers(r));
     r._etoroPositions = [];
     return;
@@ -2554,7 +2624,7 @@ async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
         lineWidth:        1,
         lineStyle:        LightweightCharts.LineStyle.Dashed,
         axisLabelVisible: false,
-        title:            entryLineTitle(pos._src || pos, pos._acct, labelEntries),
+        title:            pos._acct === '2' ? '●' : '',
       });
       r.entryPriceLines.push(pl);
       pl._etoroPos = pos._src || pos;
@@ -2562,6 +2632,8 @@ async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
       pl._etoroLabel = labelEntries;
     } catch(e) {}
   }
+
+  refreshEntryLineTitles(r);
 
   // Priemerná cena — len pre aktívny účet (pre info badge). Na HA sa preskočí:
   // `lastClose` je HA close, takže percento voči reálnej vstupnej cene by bolo
