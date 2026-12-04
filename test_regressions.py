@@ -4572,6 +4572,7 @@ class ReviewSeptemberRegressionTests(unittest.TestCase):
                 return {"items": [{"instrumentId": 1001, "internalSymbolFull": "ZZTEST"}]}
         tb._instrument_id_cache.pop("ZZTEST", None)
         with (
+            patch.object(tb, "load_instruments", return_value={}),
             patch.object(tb.ETORO_PROXY_SESSION, "get", return_value=_Resp()) as session_get,
             patch.object(tb.requests, "get", side_effect=AssertionError("unauthenticated proxy call")),
         ):
@@ -4579,6 +4580,48 @@ class ReviewSeptemberRegressionTests(unittest.TestCase):
         tb._instrument_id_cache.pop("ZZTEST", None)
         self.assertEqual(iid, 1001)
         self.assertTrue(session_get.called)
+
+    def test_instrument_id_never_takes_unrelated_first_search_hit(self):
+        class _Resp:
+            ok = True
+            def json(self):
+                return {"items": [{"instrumentId": -100000}, {"instrumentId": 1, "internalSymbolFull": "EURUSD"}]}
+        tb._instrument_id_cache.pop("ZZNONE", None)
+        with (
+            patch.object(tb, "load_instruments", return_value={}),
+            patch.object(tb.ETORO_PROXY_SESSION, "get", return_value=_Resp()),
+        ):
+            self.assertIsNone(tb.get_instrument_id("ZZNONE"))
+        self.assertNotIn("ZZNONE", tb._instrument_id_cache)
+
+    def test_instrument_id_resolves_from_local_instrument_list(self):
+        tb._instrument_id_cache.pop("ANT", None)
+        with (
+            patch.object(tb, "load_instruments", return_value={15781: {"symbol": "ANT", "name": "Anthropic, PBC", "typeID": 5}}),
+            patch.object(tb.ETORO_PROXY_SESSION, "get", side_effect=AssertionError("no network needed")),
+        ):
+            self.assertEqual(tb.get_instrument_id("ant"), 15781)
+        tb._instrument_id_cache.pop("ANT", None)
+
+    def test_ticker_search_uses_etoro_instruments_first(self):
+        instruments = {
+            15777: {"symbol": "ANT.24-7", "name": "Anthropic 24/7 CFD", "typeID": 5},
+            15783: {"symbol": "ANT.RTH", "name": "Anthropic, PBC", "typeID": 5},
+            15781: {"symbol": "ANT", "name": "Anthropic, PBC", "typeID": 5},
+            1001: {"symbol": "AAPL", "name": "Apple", "typeID": 5},
+            3006: {"symbol": "QQQ", "name": "Invesco QQQ Trust", "typeID": 6},
+        }
+        with (
+            patch.object(tb, "load_instruments", return_value=instruments),
+            patch.object(tb.requests, "get", side_effect=AssertionError("Yahoo not needed")),
+        ):
+            by_name = tb.search_ticker_yahoo("anthropic")
+            by_sym = tb.search_ticker_yahoo("ant")
+            etf = tb.search_ticker_yahoo("qqq")
+        self.assertEqual(by_name[0]["symbol"], "ANT")
+        self.assertEqual(by_name[0]["instrumentId"], 15781)
+        self.assertEqual([r["symbol"] for r in by_sym], ["ANT", "ANT.RTH", "ANT.24-7"])
+        self.assertEqual(etf[0]["type"], "ETF")
 
     def test_frontend_escapes_watchlist_names_and_checks_save_status(self):
         wl = (Path(__file__).parent / "frontend" / "js" / "watchlist.js").read_text(encoding="utf-8")

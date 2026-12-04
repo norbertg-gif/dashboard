@@ -981,7 +981,7 @@ function onSymInput(e) {
   const q = e.target.value.trim();
   if (!q) { closeDropdown(); return; }
   openDropdown(e.target); renderDropdown([], true);
-  ddTimer = setTimeout(() => doSearch(q), 500);
+  ddTimer = setTimeout(() => doSearch(q), 200);
 }
 function onSymKeydown(e, pid) {
   if (!ddEl.classList.contains('open')) { if(e.key==='Enter') loadChart(pid); return; }

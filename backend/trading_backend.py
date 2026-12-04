@@ -1747,9 +1747,60 @@ AUTO_INTERVAL_TO_COUNT = {
 
 # ── TICKER SEARCH ─────────────────────────────────────────────────────────────
 
+_ETORO_TYPE_LABELS = {1: "CURRENCY", 2: "COMMODITY", 4: "INDEX", 5: "EQUITY", 6: "ETF", 10: "CRYPTO"}
+
+
+def _search_etoro_instruments(q: str, limit: int = 12) -> list[dict]:
+    """Hľadá v eToro zozname inštrumentov (RAM/disk cache z load_instruments).
+    Grafy kreslia eToro sviečky, takže ponuka musí obsahovať eToro symboly —
+    Yahoo nepozná napr. ANT (Anthropic) a je z Renderu pomalé/nespoľahlivé."""
+    query = (q or "").strip().lower()
+    if not query:
+        return []
+    try:
+        instruments = load_instruments()
+    except Exception:
+        return []
+    ranked = []
+    for iid, meta in instruments.items():
+        sym = str(meta.get("symbol") or "")
+        name = str(meta.get("name") or "")
+        if not sym:
+            continue
+        s, n = sym.lower(), name.lower()
+        if s == query:
+            rank = 0
+        elif s.startswith(query):
+            rank = 1
+        elif n.startswith(query):
+            rank = 2
+        elif len(query) >= 2 and any(w.startswith(query) for w in n.replace(",", " ").split()):
+            rank = 3
+        elif len(query) >= 3 and query in n:
+            rank = 4
+        else:
+            continue
+        type_id = int(meta.get("typeID") or 0)
+        # Pri zhode uprednostni akcie/ETF a kratší (hlavný) symbol pred variantmi
+        # typu ANT.RTH / ANT.24-7.
+        ranked.append((rank, 0 if type_id in (5, 6) else 1, len(sym), sym, iid, name, type_id))
+    ranked.sort()
+    return [{
+        "symbol": sym,
+        "name": name or sym,
+        "type": _ETORO_TYPE_LABELS.get(type_id, ""),
+        "exchange": "eToro",
+        "instrumentId": iid,
+    } for _r, _t, _l, sym, iid, name, type_id in ranked[:limit]]
+
+
 @app.get("/api/search")
 def search_ticker_yahoo(q: str = Query(..., min_length=1)):
-    """Yahoo Finance autocomplete — fuzzy, rýchly, spoľahlivý."""
+    """Hľadanie tickera: najprv eToro inštrumenty (rovnaký zdroj ako grafy),
+    Yahoo Finance len keď eToro nič nenájde."""
+    etoro_hits = _search_etoro_instruments(q)
+    if etoro_hits:
+        return etoro_hits
     url = (
         "https://query2.finance.yahoo.com/v1/finance/search"
         f"?q={requests.utils.quote(q)}&quotesCount=12&newsCount=0"
@@ -5324,6 +5375,14 @@ def get_instrument_id(symbol: str, account: str = "1") -> int | None:
     sym = symbol.upper().strip()
     if sym in _instrument_id_cache:
         return _instrument_id_cache[sym]
+    # Lokálny zoznam inštrumentov (bez sieťového volania) — presná zhoda symbolu.
+    try:
+        for iid, meta in load_instruments().items():
+            if str(meta.get("symbol") or "").upper() == sym:
+                _instrument_id_cache[sym] = iid
+                return iid
+    except Exception:
+        pass
     try:
         # Skús presný match cez internalSymbolFull parameter
         url = f"{ETORO_PROXY}/etoro/market-data/search?internalSymbolFull={sym}&fields=instrumentId,symbolName,internalSymbolFull&pageSize=20&account={account}"
@@ -5341,9 +5400,9 @@ def get_instrument_id(symbol: str, account: str = "1") -> int | None:
             match = next((i for i in items
                 if i.get("internalSymbolFull","").upper() == sym
                 or i.get("symbolName","").upper() == sym), None)
-            # Ak nenájdeme presný, vezmi prvý
-            if not match and items:
-                match = items[0]
+            # Bez presnej zhody NIČ: eToro `searchText` sa ignoruje a prvá položka
+            # je EURUSD / instrumentId -100000 (overené 2026-12-04), takže
+            # „vezmi prvý" kreslil pod neznámym tickerom cudzí graf.
             if match and match.get("instrumentId"):
                 _instrument_id_cache[sym] = match["instrumentId"]
                 print(f"  Resolved {sym} -> instrumentId {match['instrumentId']} (symbolName: {match.get('symbolName')})")
