@@ -11883,6 +11883,7 @@ def get_portfolio_news():
             amount, pnl = amounts.get(key, 0.0), pnls.get(key, 0.0)
             row["pnl"] = round(pnl, 2)
             row["pnl_pct"] = round(pnl / amount * 100, 2) if amount else None
+            row["amount"] = round(amount, 2)   # zoradenie „Veľkosť pozície“ vo Správach
         # Najprv tituly v strate — najväčšia strata v USD hore (pnl je súčet oboch
         # účtov, rovnako ako Scanner PORT badge). Zvyšok: agentúrna správa, veľkosť pozície.
         rows.sort(key=lambda row: (

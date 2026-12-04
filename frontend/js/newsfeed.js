@@ -37,7 +37,39 @@ function newsfeedItemHtml(item, ticker = '') {
   if (url) headline = `<a href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">${title}</a>`;
   const key = item.url || ('title:' + String(item.title || '').trim().toLowerCase());
   const attrs = `data-news-key="${escHtml(key)}" data-news-ticker="${escHtml(ticker)}" data-news-title="${title}" data-news-url="${escHtml(item.url || '')}" data-news-kind="${escHtml(item.kind || 'wire')}"`;
-  return `<div class="newsfeed-item" ${attrs}><span class="news-sent"></span>${headline}<span class="newsfeed-meta">${escHtml(item.source || '')} \u00b7 ${escHtml(newsfeedAge(item.age_hours))}</span></div>`;
+  const isNew = _newsNewKeys.has(key);
+  const dot = isNew ? '<span class="news-new-dot" title="Nov\u00e1 od tvojej poslednej n\u00e1v\u0161tevy Spr\u00e1v"></span>' : '';
+  return `<div class="newsfeed-item${isNew ? ' is-new' : ''}" ${attrs}>${dot}<span class="news-sent"></span>${headline}<span class="newsfeed-meta">${escHtml(item.source || '')} \u00b7 ${escHtml(newsfeedAge(item.age_hours))}</span></div>`;
+}
+
+// Výsledky sentimentu sa držia v pamäti, aby prežili prekreslenie (zmena
+// zoradenia, hľadanie) — inak by po prepnutí poradia farby zmizli.
+const _newsSentimentResults = {};
+
+function newsSentimentApply(root) {
+  if (!root) return 0;
+  let shown = 0;
+  const counts = { bull: 0, bear: 0, neutral: 0 };
+  for (const n of root.querySelectorAll('.newsfeed-item[data-news-kind="wire"]')) {
+    const v = _newsSentimentResults[n.dataset.newsKey];
+    const slot = n.querySelector('.news-sent');
+    if (!v || !slot) continue;
+    shown++;
+    counts[v.label] = (counts[v.label] || 0) + 1;
+    n.classList.remove('sent-bull', 'sent-bear', 'sent-neutral');
+    n.classList.add(`sent-${v.label}`);
+    slot.className = `news-sent ${v.label}`;
+    slot.textContent = v.label === 'bull' ? '▲' : v.label === 'bear' ? '▼' : '·';
+    slot.title = `bullish ${Math.round(v.bull * 100)} % · bearish ${Math.round(v.bear * 100)} % (Gemini Decision 1, len z titulku)`;
+  }
+  if (shown) {
+    const host = root.querySelector('.newsfeed-wrap') || root;
+    let bar = host.querySelector(':scope > .news-sent-summary');
+    if (!bar) { bar = document.createElement('div'); bar.className = 'news-sent-summary'; host.prepend(bar); }
+    bar.innerHTML = `<span class="bull">▲ ${counts.bull} bullish</span><span class="bear">▼ ${counts.bear} bearish</span><span class="neutral">· ${counts.neutral} neisté</span>`;
+    bar.title = 'Sentiment titulkov správ (Gemini Decision 1), komentáre sa nerátajú';
+  }
+  return shown;
 }
 
 // Sentiment titulkov (Gemini Decision 1) — spúšťa ho len tlačidlo, nikdy samo.
@@ -54,29 +86,8 @@ async function newsSentimentRun(rootId, btn) {
     const r = await fetch(`${API}/api/news/sentiment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) });
     if (!r.ok) throw new Error(r.statusText || String(r.status));
     const data = await r.json();
-    const res = data.results || {};
-    let shown = 0;
-    const counts = { bull: 0, bear: 0, neutral: 0 };
-    for (const n of nodes) {
-      const v = res[n.dataset.newsKey];
-      const slot = n.querySelector('.news-sent');
-      if (!v || !slot) continue;
-      shown++;
-      counts[v.label] = (counts[v.label] || 0) + 1;
-      n.classList.remove('sent-bull', 'sent-bear', 'sent-neutral');
-      n.classList.add(`sent-${v.label}`);
-      const txt = v.label === 'bull' ? '▲' : v.label === 'bear' ? '▼' : '·';
-      slot.className = `news-sent ${v.label}`;
-      slot.textContent = txt;
-      slot.title = `bullish ${Math.round(v.bull * 100)} % · bearish ${Math.round(v.bear * 100)} % (Gemini Decision 1, len z titulku)`;
-    }
-    if (shown) {
-      const host = root.querySelector('.newsfeed-wrap') || root;
-      let bar = host.querySelector(':scope > .news-sent-summary');
-      if (!bar) { bar = document.createElement('div'); bar.className = 'news-sent-summary'; host.prepend(bar); }
-      bar.innerHTML = `<span class="bull">▲ ${counts.bull} bullish</span><span class="bear">▼ ${counts.bear} bearish</span><span class="neutral">· ${counts.neutral} neisté</span>`;
-      bar.title = 'Sentiment titulkov správ (Gemini Decision 1), komentáre sa nerátajú';
-    }
+    Object.assign(_newsSentimentResults, data.results || {});
+    const shown = newsSentimentApply(root);
     setStatus(data.error ? `Sentiment čiastočne: ${data.error}` : `Sentiment: ${shown} správ`, data.error ? 'warn' : 'ok');
   } catch (e) {
     setStatus(`Sentiment sa nepodarilo načítať: ${e.message}`, 'err');
@@ -93,15 +104,95 @@ function newsfeedPnlHtml(row) {
   return `<em class="newsfeed-pnl ${pnl < 0 ? 'loss' : 'profit'}" title="P/L pozície, oba účty spolu">${usd}${pct}</em>`;
 }
 
+// ── Zoradenie, hľadanie, nové správy ────────────────────────────────────────
+// Všetko len v prehliadači: voľba zoradenia a „videné“ správy v localStorage.
+const NEWS_SORTS = {
+  newest: 'Najnovšie',
+  size:   'Veľkosť pozície',
+  loss:   'Strata',
+  count:  'Počet správ',
+};
+const NEWS_SEEN_KEY = 'td_news_seen';
+const NEWS_SEEN_MAX = 1500;
+let _newsNewKeys = new Set();
+let _newsSeenFor = null;   // generated_at, pre ktorý sú _newsNewKeys spočítané
+let _newsSearch = '';
+
+function newsSortMode() {
+  try { const v = localStorage.getItem('td_news_sort'); if (v && NEWS_SORTS[v]) return v; } catch (e) {}
+  return 'newest';
+}
+
+function newsItemKey(item) {
+  return item.url || ('title:' + String(item.title || '').trim().toLowerCase());
+}
+
+// Nové = kľúč, ktorý pri poslednej návšteve nebol. Prvá návšteva vôbec nič
+// neoznačí (bez histórie by bolo „nové“ všetko, čo je šum). Kľúče sa uložia
+// hneď, takže pri ďalšej návšteve sú bodky len pri tom, čo medzitým pribudlo.
+function newsMarkNew(data) {
+  if (!data || _newsSeenFor === data.generated_at) return;
+  _newsSeenFor = data.generated_at;
+  const keys = [];
+  for (const row of (data.tickers || [])) for (const item of (row.items || [])) keys.push(newsItemKey(item));
+  let seen = null;
+  try { seen = JSON.parse(localStorage.getItem(NEWS_SEEN_KEY) || 'null'); } catch (e) {}
+  const seenSet = new Set(Array.isArray(seen) ? seen : []);
+  _newsNewKeys = Array.isArray(seen) ? new Set(keys.filter(k => !seenSet.has(k))) : new Set();
+  const merged = [...new Set([...keys, ...seenSet])].slice(0, NEWS_SEEN_MAX);
+  try { localStorage.setItem(NEWS_SEEN_KEY, JSON.stringify(merged)); } catch (e) {}
+}
+
+function newsSortedRows(rows, mode) {
+  const minAge = row => Math.min(...(row.items || []).map(i => Number(i.age_hours)).filter(Number.isFinite), Infinity);
+  const name = row => String(row.name || row.ticker || '').toLowerCase();
+  const list = [...rows];
+  const cmp = {
+    newest: (a, b) => minAge(a) - minAge(b),
+    size:   (a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0),
+    loss:   (a, b) => (Number(a.pnl) || 0) - (Number(b.pnl) || 0),
+    count:  (a, b) => (b.items || []).length - (a.items || []).length,
+  }[mode];
+  if (cmp) list.sort((a, b) => cmp(a, b) || name(a).localeCompare(name(b)));
+  return list;
+}
+
+function newsSetSort(value) {
+  try { localStorage.setItem('td_news_sort', value); } catch (e) {}
+  if (_newsTabLastGood) newsRerender();
+}
+
+function newsSetSearch(value) {
+  _newsSearch = String(value || '').trim().toUpperCase();
+  const root = document.getElementById('news-view');
+  for (const sec of (root?.querySelectorAll('.newsfeed-row') || [])) {
+    const t = sec.dataset.ticker || '', n = sec.dataset.name || '';
+    sec.hidden = Boolean(_newsSearch) && !t.includes(_newsSearch) && !n.includes(_newsSearch);
+  }
+}
+
+function newsRerender() {
+  const root = document.getElementById('news-view');
+  if (!root || !_newsTabLastGood) return;
+  root.innerHTML = newsfeedRender(_newsTabLastGood, Number(_newsTabLastGood.errors) > 0);
+  newsSentimentApply(root);
+  newsSetSearch(_newsSearch);
+  const input = root.querySelector('.news-search');
+  if (input && _newsSearch) input.value = _newsSearch;
+}
+
 function newsfeedRender(data, stale = false) {
-  const tickers = data.tickers || [];
+  const mode = newsSortMode();
+  const tickers = newsSortedRows(data.tickers || [], mode);
   const rows = tickers.map(row => {
     const wire = (row.items || []).filter(item => item.kind === 'wire');
     const commentary = (row.items || []).filter(item => item.kind === 'commentary');
     let extra = '';
     if (commentary.length) extra = `<details class="newsfeed-commentary"><summary>\u010fal\u0161ie (${commentary.length})</summary>${commentary.map(i => newsfeedItemHtml(i, row.ticker)).join('')}</details>`;
-    return `<section class="newsfeed-row">
-      <a class="btn mini newsfeed-ticker ticker-link" ${tickerLinkAttrs(row.ticker)} title="${escHtml(row.name || row.ticker)}"><strong>${escHtml(row.ticker)}</strong><span>${escHtml(row.name || row.ticker)}</span>${newsfeedPnlHtml(row)}</a>
+    const newCount = (row.items || []).filter(i => _newsNewKeys.has(newsItemKey(i))).length;
+    const newBadge = newCount ? `<span class="news-new-count" title="Nové od poslednej návštevy">${newCount} nové</span>` : '';
+    return `<section class="newsfeed-row" data-ticker="${escHtml(String(row.ticker || '').toUpperCase())}" data-name="${escHtml(String(row.name || '').toUpperCase())}">
+      <a class="btn mini newsfeed-ticker ticker-link" ${tickerLinkAttrs(row.ticker)} title="${escHtml(row.name || row.ticker)}"><strong>${escHtml(row.ticker)}</strong><span>${escHtml(row.name || row.ticker)}</span>${newsfeedPnlHtml(row)}${newBadge}</a>
       <div>${wire.map(i => newsfeedItemHtml(i, row.ticker)).join('')}${extra}</div>
     </section>`;
   }).join('');
@@ -113,10 +204,15 @@ function newsfeedRender(data, stale = false) {
   let staleNote = '';
   if (stale) staleNote = '<span>neaktualizovan\u00e9</span>';
   const count = Number(data.wire_count) || 0;
-  const intro = `${count} titulov s v\u00fdznamnou spr\u00e1vou \u00b7 len posledn\u00fdch 7 dn\u00ed \u00b7 zdroje: Yahoo/Finnhub · najprv tituly v strate`;
+  const newTotal = _newsNewKeys.size;
+  const newNote = newTotal ? ` · <strong class="news-new-total">${newTotal} nových</strong>` : '';
+  const intro = `${count} titulov s významnou správou · posledných 7 dní${newNote}`;
+  const sortSel = `<select class="sel news-sort" aria-label="Zoradenie správ" title="Zoradenie" onchange="newsSetSort(this.value)">${
+    Object.entries(NEWS_SORTS).map(([k, v]) => `<option value="${k}"${k === mode ? ' selected' : ''}>${v}</option>`).join('')}</select>`;
+  const search = `<input type="search" class="news-search" placeholder="Hľadať ticker…" aria-label="Hľadať ticker" oninput="newsSetSearch(this.value)">`;
   let content = rows;
   if (!content) content = '<div class="home-empty">Za posledn\u00fdch 7 dn\u00ed sa nena\u0161la spr\u00e1va k dr\u017ean\u00fdm titulom.</div>';
-  return `<div class="newsfeed-wrap"><div class="newsfeed-head"><span>${intro}</span><span>${staleNote} ${retry}</span></div>${content}${without}</div>`;
+  return `<div class="newsfeed-wrap"><div class="newsfeed-head"><span>${intro}</span><span class="newsfeed-tools">${search} ${sortSel} ${staleNote} ${retry}</span></div>${content}${without}</div>`;
 }
 
 async function loadNewsTab(retry = false) {
@@ -127,7 +223,8 @@ async function loadNewsTab(retry = false) {
   try {
     const data = await fetchPortfolioNews(retry);
     if (!root.isConnected) return;
-    root.innerHTML = newsfeedRender(data, Number(data.errors) > 0);
+    newsMarkNew(data);
+    newsRerender();
     } catch (error) {
     if (!root.isConnected) return;
     if (_newsTabLastGood) root.innerHTML = newsfeedRender(_newsTabLastGood, true);
