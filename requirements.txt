@@ -1,4 +1,5 @@
-fastapi>=0.100
+# Keep the tested release until the Render OpenTelemetry stack is compatible.
+fastapi==0.141.1
 uvicorn>=0.23
 starlette>=0.27
 pandas>=2.0,<4.0
