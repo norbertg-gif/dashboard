@@ -3293,6 +3293,18 @@ function saveChartSetNoCrypto(el) {
 }
 
 let chartSetRequest = null;
+// Šírka okienka podľa zobrazeného názvu sady — select sa inak naťahuje podľa
+// najdlhšej položky, resp. ho orezáva max-width z HTML.
+function fitChartSetSelect(select, label) {
+  if (!label) { select.style.width = ''; select.style.maxWidth = '155px'; return; }
+  const cs = getComputedStyle(select);
+  const ctx = (fitChartSetSelect._c ||= document.createElement('canvas')).getContext('2d');
+  ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + 28;  // + šípka
+  select.style.maxWidth = 'none';
+  select.style.width = `${Math.ceil(ctx.measureText(label).width + pad)}px`;
+}
+
 async function openChartTickerSet(select) {
   const set = select.value;
   const label = select.selectedOptions[0]?.textContent;
@@ -3302,7 +3314,11 @@ async function openChartTickerSet(select) {
   select.value = '';
   if (!set) return;
   placeholder.textContent = label;
-  const resetSelect = () => { placeholder.textContent = 'Otvoriť sadu'; };
+  fitChartSetSelect(select, label);
+  const resetSelect = () => {
+    placeholder.textContent = 'Otvoriť sadu';
+    fitChartSetSelect(select, null);
+  };
   chartSetRequest?.abort();
   const request = new AbortController();
   chartSetRequest = request;
