@@ -5551,5 +5551,72 @@ class FinvizCsvPrimarySourceRegressionTests(unittest.TestCase):
         self.assertEqual(result["insider"]["recent"][0]["name"], "Finnhub Owner")
 
 
+class NewsThesisGuardRegressionTests(unittest.TestCase):
+    """Gemini Decision v2: strážca tézy + výsledok earnings (2026-12-04)."""
+
+    def probs(self, **kw):
+        base = {k: 0.01 for k in tb.NEWS_DECISION_QUESTIONS}
+        base.update(kw)
+        return base
+
+    def test_flags_require_own_results_and_threshold(self):
+        f = tb._news_decision_flags(self.probs(results=0.98, beat=0.98, guide_up=0.99, bull=0.97))
+        self.assertEqual((f["earnings"], f["guidance"], f["thesis"]), ("beat", "up", False))
+        # Preview „what to expect“: žiadny výsledok, aj keď beat vyzerá náhodne vysoko.
+        self.assertIsNone(tb._news_decision_flags(self.probs(results=0.01, beat=0.7))["earnings"])
+        self.assertTrue(tb._news_decision_flags(self.probs(thesis_risk=0.97))["thesis"])
+        self.assertFalse(tb._news_decision_flags(self.probs(thesis_risk=0.59))["thesis"])
+        self.assertEqual(tb._news_decision_flags(self.probs(guide_down=0.99))["guidance"], "down")
+
+    def test_classify_asks_all_questions_in_one_call(self):
+        class _Resp:
+            def raise_for_status(self):
+                pass
+            def json(self):
+                return {"answers": {k: {"noul": 0.5} for k in tb.NEWS_DECISION_QUESTIONS}}
+        with patch.object(tb.requests, "post", return_value=_Resp()) as post:
+            out = tb._news_sentiment_classify("SMCI", "Auditor resigns", "k")
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(set(post.call_args.kwargs["json"]["questions"]), set(tb.NEWS_DECISION_QUESTIONS))
+        self.assertIn("SMCI", post.call_args.kwargs["json"]["questions"]["thesis_risk"]["instructions"])
+        self.assertEqual(out["v"], tb.NEWS_SENTIMENT_VERSION)
+        self.assertIn("flags", out)
+
+    def test_old_v1_entries_are_reclassified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "news_sentiment.json"
+            path.write_text(json.dumps({"https://x/1": {"bull": 0.9, "bear": 0.1, "label": "bull"}}), encoding="utf-8")
+            fresh = {"bull": 0.9, "bear": 0.1, "label": "bull", "v": tb.NEWS_SENTIMENT_VERSION, "flags": {}}
+            with patch.object(tb, "NEWS_SENTIMENT_FILE", path), \
+                 patch.dict("os.environ", {"GOOGLE_API_KEY": "k"}), \
+                 patch.object(tb, "_news_sentiment_classify", return_value=fresh) as classify:
+                out = tb.post_news_sentiment({"items": [{"ticker": "AMD", "title": "t", "url": "https://x/1"}]})
+            self.assertEqual(classify.call_count, 1)
+            self.assertEqual(out["results"]["https://x/1"]["v"], tb.NEWS_SENTIMENT_VERSION)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["https://x/1"]["v"], tb.NEWS_SENTIMENT_VERSION)
+
+    def test_alerts_only_for_held_recent_flagged_news(self):
+        now = tb._time_module.time()
+        news = {
+            "SMCI": {"ts": now, "items": [{"title": "Auditor resigns", "url": "https://n/1", "kind": "wire",
+                                           "source": "Reuters", "published": now - 3600, "age_hours": 1}]},
+            "NCLH": {"ts": now, "items": [{"title": "Cuts outlook", "url": "https://n/2", "kind": "wire",
+                                           "source": "AP", "published": now - 3600, "age_hours": 1}]},
+            "AAPL": {"ts": now, "items": [{"title": "Fraud probe", "url": "https://n/3", "kind": "wire",
+                                           "source": "AP", "published": now - 3600, "age_hours": 1}]},
+        }
+        v = tb.NEWS_SENTIMENT_VERSION
+        store = {"https://n/1": {"v": v, "thesis_risk": 0.97, "flags": {"thesis": True}},
+                 "https://n/2": {"v": v, "guide_down": 0.99, "flags": {"thesis": False, "guidance": "down"}},
+                 "https://n/3": {"v": v, "thesis_risk": 0.9, "flags": {"thesis": True}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "portfolio_news_v2.json").write_text(json.dumps(news), encoding="utf-8")
+            with patch.object(tb, "DATA_ROOT", Path(tmp)), \
+                 patch.object(tb, "_load_news_sentiment_store", return_value=store), \
+                 patch.object(tb, "_recent_cached_news", side_effect=lambda items, now: items):
+                alerts = tb._news_thesis_alerts({"SMCI": {}, "NCLH": {}})
+        self.assertEqual([(a["ticker"], a["kind"]) for a in alerts], [("SMCI", "thesis"), ("NCLH", "guidance_down")])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

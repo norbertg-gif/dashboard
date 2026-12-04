@@ -11188,6 +11188,26 @@ def get_investor_inbox(refresh: int = Query(0)):
                     source="scanner")
     except Exception:
         pass
+    # Strážca tézy a slabé výsledky zo správ (Gemini Decision, ohodnotené na
+    # kliknutie vo Správach). Interpretačné: nevstupuje do DCA/BUILD ani skóre.
+    try:
+        for alert in _news_thesis_alerts(holdings):
+            sym, title = alert["ticker"], alert["title"]
+            quoted = f"„{title}“" + (f" ({alert['source']})" if alert["source"] else "")
+            if alert["kind"] == "thesis":
+                add("thesis", sym, "Riziko tézy v správach", f"Správa: {quoted}", "counter", 12,
+                    summary=(f"{sym}: správa môže znamenať riziko trvalej straty kapitálu: {quoted}. "
+                             "Over zdroj a či sa zmenila téza. Nie je to predajný signál."),
+                    source="news", headline=title)
+            else:
+                label = "Znížený výhľad" if alert["kind"] == "guidance_down" else "Výsledky pod očakávaním"
+                add("thesis", sym, label, f"Správa: {quoted}", "counter", 18,
+                    summary=(f"{sym}: {label.lower()} podľa správy {quoted}. "
+                             "Pri dlhom držaní over, či sa mení dôvod, prečo titul držíš."),
+                    source="news", headline=title)
+    except Exception:
+        pass
+
     # Scanner: silné nové príležitosti mimo portfólia (tu top-N podľa DIP dáva zmysel).
     try:
         for row in _scanner_candidate_rows(30):
@@ -11226,9 +11246,10 @@ def get_investor_inbox(refresh: int = Query(0)):
         "profit": "Profit",
         "earnings": "Earnings",
         "opportunity": "Nové",
+        "thesis": "Správy",
     }
     positive_kinds = {"dca", "profit", "opportunity"}
-    risk_kinds = {"broken"}
+    risk_kinds = {"broken", "thesis"}
     watch_kinds = {"earnings"}
 
     def merge_ticker_items(ticker: str, items: list[dict]) -> dict:
@@ -11385,7 +11406,7 @@ def get_investor_plan(refresh: int = Query(0)):
         t = str(it.get("ticker") or "").upper()
         if not t or t in used_tickers:
             continue
-        if "dca" in kinds and "broken" not in kinds:
+        if "dca" in kinds and not kinds & {"broken", "thesis"}:
             dca_rows.append({"ticker": t,
                              "summary": f"{t} je DCA kandidát so zdravým grafom — strata v pásme, DIP drží."})
             used_tickers.add(t)
@@ -11393,8 +11414,10 @@ def get_investor_plan(refresh: int = Query(0)):
         # Riziko musí vyhrať nad BUILD aj nad novým nákupom — inak plán odporučí
         # tranžu dva dni pred earnings a samotné varovanie potlačí ako duplicitu.
         # Poradie DEDUPLIKÁCIE je poradie priority, nie poradie zobrazenia.
-        if kinds & {"broken", "earnings"}:
-            reason = next((r for r in (it.get("reasons") or []) if r.get("kind") in ("broken", "earnings")), None)
+        if kinds & {"broken", "earnings", "thesis"}:
+            reasons = it.get("reasons") or []
+            reason = (next((r for r in reasons if r.get("kind") == "thesis"), None)
+                      or next((r for r in reasons if r.get("kind") in ("broken", "earnings")), None))
             risk_rows.append({"ticker": t,
                               "summary": (reason or {}).get("summary") or (reason or {}).get("detail")
                                          or it.get("summary") or ""})
@@ -11840,6 +11863,27 @@ NEWS_SENTIMENT_URL = "https://generativelanguage.googleapis.com/v1beta/decisions
 NEWS_SENTIMENT_MODEL = "gemini-decision-1"
 NEWS_SENTIMENT_MIN_P = 0.6
 NEWS_SENTIMENT_MAX_ITEMS = 60
+# v2 (2026-12-04): jedno volanie zodpovie aj strážcu tézy a výsledok earnings.
+# Staršie uložené záznamy (bez "v") sa pri ďalšom kliknutí ohodnotia nanovo.
+NEWS_SENTIMENT_VERSION = 2
+NEWS_FLAG_MIN_P = 0.6
+NEWS_DECISION_QUESTIONS = {
+    "bull": "Probability this headline is good news for {t} stock price (bullish).",
+    "bear": "Probability this headline is bad news for {t} stock price (bearish).",
+    # Strážca tézy: udalosti s rizikom TRVALEJ straty kapitálu, nie bežný pohyb ceny.
+    "thesis_risk": ("Probability this headline reports an event that threatens {t}'s long-term business value "
+                    "or the shareholder's capital: fraud or accounting irregularities, restatement, going-concern "
+                    "or bankruptcy risk, large dilutive share issuance, delisting, major lawsuit, criminal or "
+                    "regulatory action against the company, loss of a critical customer, license or product, or "
+                    "abrupt departure of the CEO or CFO. Ordinary price moves, analyst ratings, opinion pieces "
+                    "and routine news are NOT such events."),
+    "results": ("Probability this headline reports {t}'s own newly released quarterly or annual financial "
+                "results (not a preview, not another company's results)."),
+    "beat": "Probability this headline says {t}'s just-reported results beat expectations or estimates.",
+    "miss": "Probability this headline says {t}'s just-reported results missed expectations or estimates.",
+    "guide_up": "Probability this headline says {t} raised its financial guidance or outlook.",
+    "guide_down": "Probability this headline says {t} lowered or cut its financial guidance or outlook.",
+}
 _news_sentiment_lock = threading.Lock()
 
 
@@ -11856,19 +11900,94 @@ def _news_sentiment_label(bull: float, bear: float) -> str:
     return "neutral"
 
 
+def _news_decision_flags(p: dict) -> dict:
+    """Odvodené značky z pravdepodobností. Výsledok earnings sa uvádza len pri
+    titulku, ktorý naozaj hlási vlastné výsledky (preview „what to expect“ nie)."""
+    def hit(name):
+        return (p.get(name) or 0) >= NEWS_FLAG_MIN_P
+    results = hit("results")
+    earnings = None
+    if results:
+        if hit("beat") and p["beat"] > (p.get("miss") or 0):
+            earnings = "beat"
+        elif hit("miss") and p["miss"] > (p.get("beat") or 0):
+            earnings = "miss"
+    guidance = None
+    if hit("guide_up") and p["guide_up"] > (p.get("guide_down") or 0):
+        guidance = "up"
+    elif hit("guide_down") and p["guide_down"] > (p.get("guide_up") or 0):
+        guidance = "down"
+    return {"thesis": hit("thesis_risk"), "results": results, "earnings": earnings, "guidance": guidance}
+
+
 def _news_sentiment_classify(ticker: str, title: str, key: str) -> dict:
     body = {"model": NEWS_SENTIMENT_MODEL, "input": f"Stock: {ticker}\nHeadline: {title}", "questions": {
-        "bull": {"type": "noul", "instructions": f"Probability this headline is good news for {ticker} stock price (bullish)."},
-        "bear": {"type": "noul", "instructions": f"Probability this headline is bad news for {ticker} stock price (bearish)."}}}
+        name: {"type": "noul", "instructions": text.format(t=ticker)}
+        for name, text in NEWS_DECISION_QUESTIONS.items()}}
     response = requests.post(NEWS_SENTIMENT_URL, params={"key": key}, json=body, timeout=20)
     response.raise_for_status()
     answers = response.json().get("answers") or {}
-    bull = float((answers.get("bull") or {}).get("noul"))
-    bear = float((answers.get("bear") or {}).get("noul"))
-    if not (math.isfinite(bull) and math.isfinite(bear)):
-        raise ValueError("Invalid sentiment response")
-    return {"bull": round(bull, 3), "bear": round(bear, 3), "label": _news_sentiment_label(bull, bear),
+    probs = {}
+    for name in NEWS_DECISION_QUESTIONS:
+        value = float((answers.get(name) or {}).get("noul"))
+        if not math.isfinite(value):
+            raise ValueError("Invalid sentiment response")
+        probs[name] = round(value, 3)
+    return {**probs, "label": _news_sentiment_label(probs["bull"], probs["bear"]),
+            "flags": _news_decision_flags(probs), "v": NEWS_SENTIMENT_VERSION,
+            "ticker": ticker, "title": title[:400],
             "model": NEWS_SENTIMENT_MODEL, "at": datetime.now(timezone.utc).isoformat()}
+
+
+def _load_news_sentiment_store() -> dict:
+    try:
+        store = json.loads(NEWS_SENTIMENT_FILE.read_text(encoding="utf-8"))
+        return store if isinstance(store, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _news_thesis_alerts(holdings: dict) -> list[dict]:
+    """Strážca tézy + slabé výsledky pre DRŽANÉ tituly z už ohodnotených správ
+    (len disk: portfolio news cache × news_sentiment.json, žiadne API).
+    Len správy z aktuálneho 7-dňového okna Správ."""
+    store = _load_news_sentiment_store()
+    if not store:
+        return []
+    try:
+        cache = json.loads((DATA_ROOT / "portfolio_news_v2.json").read_text(encoding="utf-8"))
+        if not isinstance(cache, dict):
+            return []
+    except (OSError, ValueError):
+        return []
+    held = {_normalize_news_symbol(sym): sym for sym in holdings}
+    now = _time_module.time()
+    alerts = []
+    for news_sym, entry in cache.items():
+        ticker = held.get(_normalize_news_symbol(news_sym))
+        if not ticker or not isinstance(entry, dict):
+            continue
+        for item in _recent_cached_news(entry.get("items", []), now):
+            key = str(item.get("url") or "").strip() or "title:" + str(item.get("title") or "").strip().lower()
+            value = store.get(key)
+            if not isinstance(value, dict) or value.get("v") != NEWS_SENTIMENT_VERSION:
+                continue
+            flags = value.get("flags") or {}
+            kind = None
+            if flags.get("thesis"):
+                kind = "thesis"
+            elif flags.get("guidance") == "down":
+                kind = "guidance_down"
+            elif flags.get("earnings") == "miss":
+                kind = "miss"
+            if kind:
+                prob = {"thesis": "thesis_risk", "guidance_down": "guide_down", "miss": "miss"}[kind]
+                alerts.append({"ticker": ticker, "kind": kind, "title": str(item.get("title") or ""),
+                               "source": str(item.get("source") or ""), "age_hours": item.get("age_hours"),
+                               "p": value.get(prob)})
+    order = {"thesis": 0, "guidance_down": 1, "miss": 2}
+    alerts.sort(key=lambda a: (order[a["kind"]], a["ticker"]))
+    return alerts
 
 
 @app.post("/api/news/sentiment")
@@ -11883,16 +12002,11 @@ def post_news_sentiment(payload: dict):
         if isinstance(it, dict) and str(it.get("title") or "").strip():
             items.append({"ticker": str(it.get("ticker") or "").strip().upper()[:15],
                           "title": str(it["title"]).strip()[:400], "url": str(it.get("url") or "").strip()[:1000]})
-    try:
-        store = json.loads(NEWS_SENTIMENT_FILE.read_text(encoding="utf-8"))
-        if not isinstance(store, dict):
-            store = {}
-    except (OSError, ValueError):
-        store = {}
+    store = _load_news_sentiment_store()
     results, todo = {}, []
     for it in items:
         key = _news_sentiment_key(it)
-        if key in store:
+        if isinstance(store.get(key), dict) and store[key].get("v") == NEWS_SENTIMENT_VERSION:
             results[key] = store[key]
         else:
             todo.append((key, it))
@@ -11916,6 +12030,10 @@ def post_news_sentiment(payload: dict):
                     elif err:
                         error = err
             if fresh:
+                # Nové hodnotenie musí byť hneď vidieť aj v Investor Inboxe a pláne.
+                with _investor_view_cache_lock:
+                    for k in [k for k in _investor_view_cache if k.startswith("investor_")]:
+                        _investor_view_cache.pop(k, None)
                 with _news_sentiment_lock:
                     try:
                         current = json.loads(NEWS_SENTIMENT_FILE.read_text(encoding="utf-8"))

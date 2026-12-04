@@ -61,6 +61,7 @@ function newsSentimentApply(root) {
     slot.className = `news-sent ${v.label}`;
     slot.textContent = v.label === 'bull' ? '▲' : v.label === 'bear' ? '▼' : '·';
     slot.title = `bullish ${Math.round(v.bull * 100)} % · bearish ${Math.round(v.bear * 100)} % (Gemini Decision 1, len z titulku)`;
+    newsDecisionFlagsApply(n, v);
   }
   if (shown) {
     const host = root.querySelector('.newsfeed-wrap') || root;
@@ -70,6 +71,27 @@ function newsSentimentApply(root) {
     bar.title = 'Sentiment titulkov správ (Gemini Decision 1), komentáre sa nerátajú';
   }
   return shown;
+}
+
+// Strážca tézy a výsledok earnings (v2 hodnotenia): značky za titulkom.
+// Rovnaké prahy ako server (flags) — riziko tézy aj slabé výsledky idú aj do Inboxu.
+function newsDecisionFlagsApply(node, v) {
+  node.querySelector('.news-flags')?.remove();
+  const f = v?.flags;
+  if (!f) return;
+  const pct = x => `${Math.round((Number(x) || 0) * 100)} %`;
+  const tags = [];
+  if (f.thesis) tags.push(`<span class="news-flag risk" title="Možné riziko trvalej straty kapitálu (podvod, účtovníctvo, riedenie, súd, odchod vedenia…), pravdepodobnosť ${pct(v.thesis_risk)}. Over zdroj — nie je to predajný signál.">⚠ riziko tézy</span>`);
+  if (f.earnings === 'beat') tags.push(`<span class="news-flag good" title="Výsledky nad očakávaním (${pct(v.beat)})">výsledky ▲</span>`);
+  if (f.earnings === 'miss') tags.push(`<span class="news-flag bad" title="Výsledky pod očakávaním (${pct(v.miss)})">výsledky ▼</span>`);
+  if (f.guidance === 'up') tags.push(`<span class="news-flag good" title="Zvýšený výhľad (${pct(v.guide_up)})">výhľad ↑</span>`);
+  if (f.guidance === 'down') tags.push(`<span class="news-flag bad" title="Znížený výhľad (${pct(v.guide_down)})">výhľad ↓</span>`);
+  if (!tags.length) return;
+  const meta = node.querySelector('.newsfeed-meta');
+  const wrap = document.createElement('span');
+  wrap.className = 'news-flags';
+  wrap.innerHTML = tags.join('');
+  node.insertBefore(wrap, meta);
 }
 
 // Sentiment titulkov (Gemini Decision 1) — spúšťa ho len tlačidlo, nikdy samo.
@@ -82,13 +104,22 @@ async function newsSentimentRun(rootId, btn) {
   const label = btn?.textContent;
   if (btn) { btn.disabled = true; btn.textContent = '…'; }
   try {
-    const items = nodes.slice(0, 60).map(n => ({ ticker: n.dataset.newsTicker, title: n.dataset.newsTitle, url: n.dataset.newsUrl }));
-    const r = await fetch(`${API}/api/news/sentiment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) });
-    if (!r.ok) throw new Error(r.statusText || String(r.status));
-    const data = await r.json();
-    Object.assign(_newsSentimentResults, data.results || {});
+    // Všetky agentúrne správy po dávkach (server berie najviac 60 naraz) — strážca
+    // tézy musí vidieť celé portfólio, nie len prvých 60 titulkov.
+    const items = nodes.map(n => ({ ticker: n.dataset.newsTicker, title: n.dataset.newsTitle, url: n.dataset.newsUrl }));
+    let error = null;
+    for (let i = 0; i < items.length; i += 60) {
+      if (btn) btn.textContent = `${Math.min(i + 60, items.length)}/${items.length}…`;
+      const r = await fetch(`${API}/api/news/sentiment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: items.slice(i, i + 60) }) });
+      if (!r.ok) throw new Error(r.statusText || String(r.status));
+      const data = await r.json();
+      Object.assign(_newsSentimentResults, data.results || {});
+      error = data.error || error;
+      newsSentimentApply(root);
+    }
     const shown = newsSentimentApply(root);
-    setStatus(data.error ? `Sentiment čiastočne: ${data.error}` : `Sentiment: ${shown} správ`, data.error ? 'warn' : 'ok');
+    const risks = Object.values(_newsSentimentResults).filter(v => v?.flags?.thesis).length;
+    setStatus(error ? `Sentiment čiastočne: ${error}` : `Sentiment: ${shown} správ${risks ? ` · riziko tézy: ${risks}` : ''}`, error ? 'warn' : 'ok');
   } catch (e) {
     setStatus(`Sentiment sa nepodarilo načítať: ${e.message}`, 'err');
   } finally {
@@ -206,7 +237,7 @@ function newsfeedRender(data, stale = false) {
   if (data.without_news && data.without_news.length) without = `<div class="newsfeed-without">Bez spr\u00e1vy: ${data.without_news.map(ticker => escHtml(ticker)).join(', ')}</div>`;
   let retry = '';
   if (stale) retry = '<button type="button" class="btn mini" onclick="loadNewsTab(true)">Sk\u00fasi\u0165 znova</button>';
-  retry += ' <button type="button" class="btn mini" onclick="newsSentimentRun(\'news-view\', this)" title="Ohodnotí titulky správ (bullish/bearish) cez Gemini Decision 1. Spustí sa len týmto tlačidlom; komentáre sa nehodnotia.">Sentiment</button>';
+  retry += ' <button type="button" class="btn mini" onclick="newsSentimentRun(\'news-view\', this)" title="Ohodnotí titulky správ cez Gemini Decision 1: bullish/bearish, riziko tézy a výsledky earnings (prekonali/nesplnili, výhľad). Riziká sa objavia aj v Investor Inboxe. Spustí sa len týmto tlačidlom; komentáre sa nehodnotia.">Sentiment</button>';
   let staleNote = '';
   if (stale) staleNote = '<span>neaktualizovan\u00e9</span>';
   const count = Number(data.wire_count) || 0;

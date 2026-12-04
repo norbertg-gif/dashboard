@@ -3554,7 +3554,7 @@ body.acct2-active #grid, body.acct2-active #main-charts, #main-portfolio.port-ac
 }
 .inbox-stat-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 6px;
 }
 .inbox-stat {
@@ -7172,3 +7172,9 @@ body.light-mode .port-table td.port-ticker-tag {
 .newsfeed-item.sent-bear > a { color:var(--down); }
 .news-sent-summary { display:flex; gap:10px; font-size:11px; font-weight:600; margin-bottom:10px; }
 .news-sent-summary .bull { color:var(--up); } .news-sent-summary .bear { color:var(--down); } .news-sent-summary .neutral { color:var(--muted); }
+/* Strážca tézy a výsledok earnings za titulkom správy */
+.news-flags { display:inline-flex; gap:4px; margin-left:6px; vertical-align:1px; }
+.news-flag { padding:0 5px; border-radius:4px; font-size:10px; font-weight:700; line-height:16px; white-space:nowrap; border:1px solid currentColor; cursor:help; }
+.news-flag.risk { color:#f97316; background:rgba(249,115,22,.12); }
+.news-flag.good { color:var(--up); }
+.news-flag.bad { color:var(--down); }

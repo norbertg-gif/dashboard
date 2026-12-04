@@ -1469,6 +1469,7 @@ function normalizePortSymbol(symbol) {
 function portfolioAttentionReasonLabel(reason) {
   const kind = reason?.kind || '';
   if (kind === 'broken') return 'Graf';
+  if (kind === 'thesis') return 'Správy';
   if (kind === 'dca') return 'DCA';
   if (kind === 'profit') return 'Profit';
   if (kind === 'earnings') return 'Earnings';
@@ -1481,7 +1482,7 @@ function portfolioAttentionReasonClass(reason) {
   const sev = reason?.severity || '';
   if (kind === 'dca' || kind === 'profit' || sev === 'buy') return 'buy';
   if (kind === 'earnings' || sev === 'watch') return 'watch';
-  if (kind === 'broken' || sev === 'counter') return 'counter';
+  if (kind === 'broken' || kind === 'thesis' || sev === 'counter') return 'counter';
   if (kind === 'move') return Number(reason.value || 0) >= 0 ? 'buy' : 'counter';
   return 'neutral';
 }

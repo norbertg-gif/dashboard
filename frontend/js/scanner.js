@@ -8,7 +8,7 @@ let investorInboxMode = ['defensive','offensive','all'].includes(localStorage.ge
   ? localStorage.getItem(INVESTOR_INBOX_MODE_KEY)
   : 'defensive';
 const INVESTOR_INBOX_KIND_FILTER_KEY = 'td_investor_inbox_kind_filter';
-let investorInboxKindFilter = ['dca', 'profit', 'earnings', 'broken', 'opportunity'].includes(localStorage.getItem(INVESTOR_INBOX_KIND_FILTER_KEY))
+let investorInboxKindFilter = ['dca', 'profit', 'earnings', 'broken', 'thesis', 'opportunity'].includes(localStorage.getItem(INVESTOR_INBOX_KIND_FILTER_KEY))
   ? localStorage.getItem(INVESTOR_INBOX_KIND_FILTER_KEY)
   : null;
 
@@ -502,7 +502,7 @@ function investorInboxRow(item) {
 
 function inboxModeMeta(mode) {
   return {
-    defensive: { label: 'Defenzívne', kinds: new Set(['dca','profit','earnings','broken']),
+    defensive: { label: 'Defenzívne', kinds: new Set(['dca','profit','earnings','broken','thesis']),
       note: 'držané tituly, riziká, earnings a profit-taking',
       tooltip: 'Držané tituly: DCA, výber zisku, blížiace sa earnings a riziká.' },
     offensive: { label: 'Ofenzívne', kinds: new Set(['opportunity']),
@@ -519,6 +519,7 @@ function investorInboxKindMeta(kind) {
     profit: { label: 'Profit', tooltip: 'Len pozície, pri ktorých stojí za kontrolu výber zisku.' },
     earnings: { label: 'Earnings', tooltip: 'Len tituly s blížiacimi sa výsledkami.' },
     broken: { label: 'Riziko', tooltip: 'Len tituly s technickým alebo strategickým varovaním.' },
+    thesis: { label: 'Správy', tooltip: 'Držané tituly so správou o riziku tézy, slabých výsledkoch alebo zníženom výhľade (Gemini Decision, ohodnotené vo Správach).' },
     opportunity: { label: 'Nové', tooltip: 'Len nové príležitosti mimo portfólia.' },
   }[kind] || null;
 }
@@ -529,6 +530,7 @@ function investorInboxSummaryHtml(counts, total) {
     ['profit', 'Profit', 'var(--up)'],
     ['earnings', 'Earnings', 'var(--yellow)'],
     ['broken', 'Riziko', 'var(--down)'],
+    ['thesis', 'Správy', '#f97316'],
     ['opportunity', 'Nové', '#bca8ff'],
   ];
   return `<div class="inbox-summary">
