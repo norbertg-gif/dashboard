@@ -4636,11 +4636,15 @@ class ReviewSeptemberRegressionTests(unittest.TestCase):
             15781: {"symbol": "ANT", "name": "Anthropic, PBC", "typeID": 5},
             1001: {"symbol": "AAPL", "name": "Apple", "typeID": 5},
             3006: {"symbol": "QQQ", "name": "Invesco QQQ Trust", "typeID": 6},
+            1048997: {"symbol": "IDN", "name": "Intellicheck Inc", "typeID": 5},
+            1006: {"symbol": "INTC", "name": "Intel Corporation", "typeID": 5},
         }
         with (
             patch.object(tb, "load_instruments", return_value=instruments),
             patch.object(tb.requests, "get", side_effect=AssertionError("Yahoo not needed")),
         ):
+            # Celé slovo pred začiatkom slova: „intel“ nesmie dať Intellicheck navrch.
+            self.assertEqual([r["symbol"] for r in tb.search_ticker_yahoo("intel")], ["INTC", "IDN"])
             by_name = tb.search_ticker_yahoo("anthropic")
             by_sym = tb.search_ticker_yahoo("ant")
             etf = tb.search_ticker_yahoo("qqq")
@@ -5581,6 +5585,33 @@ class ChartHealthStructuralBadRegressionTests(unittest.TestCase):
         down = [250 - i * 2.5 for i in range(60)]
         h = tb.chart_health(self.frame(up + down), "daily")
         self.assertEqual(h["status"], "bad", h)
+
+
+class InboxBrokenRelativeToMarketRegressionTests(unittest.TestCase):
+    """2026-12-04: pri plošnej korekcii malo Bad 45 zo 60 pozícií. Inbox hlási
+    zlý graf len pri titule výrazne slabšom než QQQ; chýbajúce RS sa ukáže."""
+
+    def inbox(self, rows):
+        holdings = {r["ticker"]: {"pnl": 0, "pnl_pct": 0} for r in rows}
+        with (patch.object(tb, "_investor_view_cache", {}),
+              patch.object(tb, "_get_portfolio_holdings", return_value=holdings),
+              patch.object(tb, "_dash_settings", return_value=dict(tb.DASH_SETTINGS_DEFAULTS)),
+              patch.object(tb, "get_dca_candidates", side_effect=RuntimeError("off")),
+              patch.object(tb, "get_earnings_calendar_view", side_effect=RuntimeError("off")),
+              patch.object(tb, "_news_thesis_alerts", return_value=[]),
+              patch.object(tb, "enrich_scanner_payload", side_effect=lambda p: p),
+              patch.object(tb, "load_scanner_cache", return_value={"results": rows})):
+            data = tb.get_investor_inbox(refresh=1)
+        return {i["ticker"] for i in data["items"] if "broken" in (i.get("kinds") or [i.get("kind")])}
+
+    def row(self, ticker, rs):
+        return {"ticker": ticker, "chart_health": {"weekly": {"status": "bad"}},
+                "relative_strength": {"benchmark": "QQQ", "rs_3m_pp": rs}}
+
+    def test_only_market_laggards_and_unknown_rs_are_flagged(self):
+        flagged = self.inbox([self.row("WITHMKT", -4.0), self.row("EDGE", -10.0),
+                              self.row("LAGGARD", -25.0), self.row("NORS", None)])
+        self.assertEqual(flagged, {"EDGE", "LAGGARD", "NORS"})
 
 
 class CacheTokenRegressionTests(unittest.TestCase):

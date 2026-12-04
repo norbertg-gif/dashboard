@@ -489,6 +489,7 @@ let dashSettings = {
   atr_stop_mult: 1.5,
   build_entry_atr_mult: 1.0,
   build_rs_min_pp: -20.0,
+  broken_rs_max_pp: -10.0,
   build_tranche_usd: 100,
   class_ratio_core: 4,
   class_ratio_standard: 2,
@@ -508,6 +509,7 @@ async function loadDashSettings() {
 let dashSettingsDefaults = { ...dashSettings };
 const _SETTINGS_INPUTS = [
   ['set-portfolio-drop-pct', 'portfolio_drop_pct'],
+  ['set-broken-rs-max', 'broken_rs_max_pp'],
   ['set-dca-loss', 'dca_loss_pct'],
   ['set-dca-last-tranche', 'dca_last_tranche_pct'],
   ['set-solvency-coverage-max', 'solvency_coverage_max'],

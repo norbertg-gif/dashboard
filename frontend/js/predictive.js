@@ -1940,26 +1940,31 @@ function onTickerInput(val) {
   clearTimeout(pc_acTimer);
   pc_acIndex = -1;
   if (!val || val.length < 1) { pc_closeDropdown(); return; }
-  pc_acTimer = setTimeout(() => fetchSuggestions(val), 220);
+  pc_acTimer = setTimeout(() => fetchSuggestions(val.trim()), 200);
 }
 
+let pc_acSeq = 0;
 async function fetchSuggestions(q) {
+  // Rovnaký zdroj ako Grafy: /api/search hľadá najprv v eToro inštrumentoch
+  // (lokálne, ~50 ms), Yahoo len keď eToro nič nenájde.
+  const seq = ++pc_acSeq;
   try {
-    const res = await fetch(`/api/search/predictive?q=${encodeURIComponent(q)}`);
-    const data = await res.json();
-    pc_acResults = data.results || [];
+    const res = await fetch(`${API}/api/search?q=${encodeURIComponent(q)}`);
+    const data = res.ok ? await res.json() : [];
+    if (seq !== pc_acSeq) return;   // medzitým prišlo novšie písanie
+    pc_acResults = (Array.isArray(data) ? data : (data.results || [])).slice(0, 12);
     pc_renderDropdown(pc_acResults);
-  } catch(e) { pc_closeDropdown(); }
+  } catch(e) { if (seq === pc_acSeq) pc_closeDropdown(); }
 }
 
 function pc_renderDropdown(items) {
   const dd = document.getElementById('tickerDropdown');
   if (!items.length) { pc_closeDropdown(); return; }
   dd.innerHTML = items.map((r, i) => `
-    <div class="ac-item" data-i="${i}" onmousedown="pc_selectTicker('${r.symbol}')">
-      <span class="ac-symbol">${r.symbol}</span>
-      <span class="ac-name">${r.name}</span>
-      <span class="ac-type">${r.type}</span>
+    <div class="ac-item" data-i="${i}" onmousedown="pc_selectTicker(pc_acResults[${i}].symbol)">
+      <span class="ac-symbol">${escHtml(r.symbol)}</span>
+      <span class="ac-name">${escHtml(r.name || '')}</span>
+      <span class="ac-type">${escHtml(r.type || '')}</span>
     </div>`).join('');
   dd.style.display = 'block';
 }

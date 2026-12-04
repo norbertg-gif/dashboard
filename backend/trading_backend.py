@@ -1770,10 +1770,14 @@ def _search_etoro_instruments(q: str, limit: int = 12) -> list[dict]:
         s, n = sym.lower(), name.lower()
         if s == query:
             rank = 0
-        elif s.startswith(query) or n.startswith(query):
-            # Rovnaká priorita pre zhodu na začiatku symbolu aj názvu — inak by
-            # „anthropic“ dalo neobchodovateľný Anthropic.IPO pred ANT.
+        elif s.startswith(query) or (n.startswith(query) and not n[len(query):len(query) + 1].isalnum()):
+            # Rovnaká priorita pre zhodu na začiatku symbolu aj celého prvého
+            # slova názvu — inak by „anthropic“ dalo neobchodovateľný
+            # Anthropic.IPO pred ANT.
             rank = 1
+        elif n.startswith(query):
+            # Len začiatok slova: „intel“ → Intellicheck až za Intel Corp.
+            rank = 2
         elif len(query) >= 2 and any(w.startswith(query) for w in n.replace(",", " ").split()):
             rank = 3
         elif len(query) >= 3 and query in n:
@@ -2719,6 +2723,9 @@ DASH_SETTINGS_DEFAULTS = {
     "build_entry_atr_mult": 1.0,
     "build_tranche_usd": 100,  # One actionable BUILD order.
     "build_rs_min_pp": -20.0,  # Wide laggard gate vs QQQ over 3M, percentage points.
+    # Zlý graf ide do Inboxu len pri zaostávaní za QQQ o viac než x pb za 3M.
+    # 2026-12-03 malo Bad 45 zo 60 pozícií — plošná korekcia, nie 45 problémov.
+    "broken_rs_max_pp": -10.0,
     "atr_stop_mult": 1.5,        # stop = x × ATR14 pod vstupnou cenou
     # Pomer cieľových váh medzi triedami pozícií. Nie percentá — relatívne diely,
     # ktoré sa normalizujú na 100 % cez držané pozície, takže cieľ sa prepočíta
@@ -2744,6 +2751,7 @@ _DASH_SETTINGS_LIMITS = {
     "build_entry_atr_mult": (0.25, 5),
     "build_tranche_usd": (10, 10000),
     "build_rs_min_pp": (-100, 0),
+    "broken_rs_max_pp": (-100, 0),
     "class_ratio_core": (0, 20),
     "class_ratio_standard": (0, 20),
     "class_ratio_speculative": (0, 20),
@@ -11189,13 +11197,23 @@ def get_investor_inbox(refresh: int = Query(0)):
             health = row.get("chart_health") or {}
             daily_status = ((health.get("daily") or {}).get("status") or "").lower()
             weekly_status = ((health.get("weekly") or {}).get("status") or "").lower()
-            if "bad" in {daily_status, weekly_status}:
-                add("broken", sym, "Graf potrebuje kontrolu",
-                    "Držaný titul má chart health Bad na daily alebo weekly grafe.",
-                    "counter", 25,
-                    summary=(f"{sym} držíš v portfóliu, ale daily alebo weekly graf vyzerá poškodený. "
-                             "Najprv over, či nejde o zmenu trendu alebo value trap."),
-                    source="scanner")
+            if "bad" not in {daily_status, weekly_status}:
+                continue
+            # Relatívne voči trhu: pri plošnej korekcii má Bad skoro celé
+            # portfólio, takže hlásime len tituly, ktoré padajú výrazne viac
+            # než QQQ. Chýbajúce RS = nevieme → titul radšej ukážeme.
+            rs_3m = _num_or_none((row.get("relative_strength") or {}).get("rs_3m_pp"))
+            if rs_3m is not None and rs_3m > _dca_s["broken_rs_max_pp"]:
+                continue
+            rs_txt = (f" Za 3 mesiace zaostáva za QQQ o {abs(rs_3m):.0f} pb."
+                      if rs_3m is not None else " Porovnanie s QQQ chýba.")
+            add("broken", sym, "Graf potrebuje kontrolu",
+                "Držaný titul má chart health Bad na daily alebo weekly grafe." + rs_txt,
+                "counter", 25,
+                summary=(f"{sym} držíš v portfóliu, ale daily alebo weekly graf vyzerá poškodený "
+                         "a titul je slabší než trh." + rs_txt +
+                         " Najprv over, či nejde o zmenu trendu alebo value trap."),
+                source="scanner", rs_3m_pp=rs_3m)
     except Exception:
         pass
     # Strážca tézy a slabé výsledky zo správ (Gemini Decision, ohodnotené na
