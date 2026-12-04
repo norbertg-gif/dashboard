@@ -3296,8 +3296,13 @@ let chartSetRequest = null;
 async function openChartTickerSet(select) {
   const set = select.value;
   const label = select.selectedOptions[0]?.textContent;
+  // Názov otvorenej sady ostáva v okienku cez prvú (prázdnu) položku — hodnota
+  // sa vracia na '', aby šlo tú istú sadu vybrať znova (change by inak nevznikol).
+  const placeholder = select.options[0];
   select.value = '';
   if (!set) return;
+  placeholder.textContent = label;
+  const resetSelect = () => { placeholder.textContent = 'Otvoriť sadu'; };
   chartSetRequest?.abort();
   const request = new AbortController();
   chartSetRequest = request;
@@ -3313,12 +3318,14 @@ async function openChartTickerSet(select) {
     if (chartSetRequest !== request) return;
     if (activeMainTab !== 'charts' || (activeAccount || '1') !== account) {
       status.textContent = 'Sada sa neotvorila po zmene zobrazenia alebo účtu.';
+      resetSelect();
       return;
     }
     if (noCrypto) items = items.filter(item => !isCryptoTicker(item.symbol));
     if (movers) items = items.slice(0, want);
     if (!items.length) {
       status.textContent = set === 'clipboard' ? 'Schránka neobsahuje žiadne tickery.' : 'Sada neobsahuje žiadne tickery.';
+      resetSelect();
       return;
     }
     if (movers) {
@@ -3341,7 +3348,10 @@ async function openChartTickerSet(select) {
     }
     status.textContent = `Otváram grafy: ${Math.min(items.length, 20)}`;
   } catch (error) {
-    if (chartSetRequest === request) status.textContent = `Sadu sa nepodarilo načítať. ${error.message}`;
+    if (chartSetRequest === request) {
+      status.textContent = `Sadu sa nepodarilo načítať. ${error.message}`;
+      resetSelect();
+    }
   } finally {
     if (chartSetRequest === request) chartSetRequest = null;
   }
