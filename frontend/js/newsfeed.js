@@ -118,6 +118,10 @@ let _newsNewKeys = new Set();
 let _newsSeenFor = null;   // generated_at, pre ktorý sú _newsNewKeys spočítané
 let _newsSearch = '';
 
+function newsNewLabel(n) {
+  return n === 1 ? '1 nová' : n >= 2 && n <= 4 ? `${n} nové` : `${n} nových`;
+}
+
 function newsSortMode() {
   try { const v = localStorage.getItem('td_news_sort'); if (v && NEWS_SORTS[v]) return v; } catch (e) {}
   return 'newest';
@@ -167,7 +171,9 @@ function newsSetSearch(value) {
   const root = document.getElementById('news-view');
   for (const sec of (root?.querySelectorAll('.newsfeed-row') || [])) {
     const t = sec.dataset.ticker || '', n = sec.dataset.name || '';
-    sec.hidden = Boolean(_newsSearch) && !t.includes(_newsSearch) && !n.includes(_newsSearch);
+    // Názov firmy až od 3 znakov — inak „NV“ nájde aj „ASML Holding NV“.
+    const byName = _newsSearch.length >= 3 && n.includes(_newsSearch);
+    sec.hidden = Boolean(_newsSearch) && !t.includes(_newsSearch) && !byName;
   }
 }
 
@@ -190,7 +196,7 @@ function newsfeedRender(data, stale = false) {
     let extra = '';
     if (commentary.length) extra = `<details class="newsfeed-commentary"><summary>\u010fal\u0161ie (${commentary.length})</summary>${commentary.map(i => newsfeedItemHtml(i, row.ticker)).join('')}</details>`;
     const newCount = (row.items || []).filter(i => _newsNewKeys.has(newsItemKey(i))).length;
-    const newBadge = newCount ? `<span class="news-new-count" title="Nové od poslednej návštevy">${newCount} nové</span>` : '';
+    const newBadge = newCount ? `<span class="news-new-count" title="Nové od poslednej návštevy">${newsNewLabel(newCount)}</span>` : '';
     return `<section class="newsfeed-row" data-ticker="${escHtml(String(row.ticker || '').toUpperCase())}" data-name="${escHtml(String(row.name || '').toUpperCase())}">
       <a class="btn mini newsfeed-ticker ticker-link" ${tickerLinkAttrs(row.ticker)} title="${escHtml(row.name || row.ticker)}"><strong>${escHtml(row.ticker)}</strong><span>${escHtml(row.name || row.ticker)}</span>${newsfeedPnlHtml(row)}${newBadge}</a>
       <div>${wire.map(i => newsfeedItemHtml(i, row.ticker)).join('')}${extra}</div>
@@ -205,7 +211,7 @@ function newsfeedRender(data, stale = false) {
   if (stale) staleNote = '<span>neaktualizovan\u00e9</span>';
   const count = Number(data.wire_count) || 0;
   const newTotal = _newsNewKeys.size;
-  const newNote = newTotal ? ` · <strong class="news-new-total">${newTotal} nových</strong>` : '';
+  const newNote = newTotal ? ` · <strong class="news-new-total">${newsNewLabel(newTotal)}</strong>` : '';
   const intro = `${count} titulov s významnou správou · posledných 7 dní${newNote}`;
   const sortSel = `<select class="sel news-sort" aria-label="Zoradenie správ" title="Zoradenie" onchange="newsSetSort(this.value)">${
     Object.entries(NEWS_SORTS).map(([k, v]) => `<option value="${k}"${k === mode ? ' selected' : ''}>${v}</option>`).join('')}</select>`;
