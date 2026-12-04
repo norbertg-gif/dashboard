@@ -4603,6 +4603,32 @@ class ReviewSeptemberRegressionTests(unittest.TestCase):
             self.assertEqual(tb.get_instrument_id("ant"), 15781)
         tb._instrument_id_cache.pop("ANT", None)
 
+    def test_ohlcv_cache_of_other_instrument_is_discarded(self):
+        def raw(iid, price, n=40):
+            base = datetime(2026, 10, 1, tzinfo=timezone.utc)
+            return {"candles": [{"instrumentId": iid, "candles": [
+                {"instrumentID": iid, "fromDate": (base + timedelta(days=i)).strftime("%Y-%m-%dT00:00:00Z"),
+                 "open": price, "high": price, "low": price, "close": price, "volume": 1.0}
+                for i in range(n)]}]}
+        class _Resp:
+            def json(self):
+                return raw(15781, 115.0)
+        tb._instrument_id_cache.pop("ANT", None)
+        with (
+            patch.object(tb, "cache_read", return_value=raw(999, 4000.0)),
+            patch.object(tb, "cache_write") as write,
+            patch.object(tb, "load_instruments", return_value={15781: {"symbol": "ANT", "name": "Anthropic, PBC", "typeID": 5}}),
+            patch.object(tb, "fetch_with_retry", return_value=_Resp()) as fetch,
+            patch.object(tb, "detect_patterns", return_value=[]),
+        ):
+            out = tb.get_ohlcv(symbol="ANT", period="auto", interval="1d", indicators="", ha=0,
+                               account="1", refresh=0, limit=0, before="")
+        tb._instrument_id_cache.pop("ANT", None)
+        self.assertTrue(fetch.called)
+        self.assertTrue(write.called)
+        self.assertEqual(out["instrumentId"], 15781)
+        self.assertEqual({c["close"] for c in out["data"]}, {115.0})
+
     def test_ticker_search_uses_etoro_instruments_first(self):
         instruments = {
             15777: {"symbol": "ANT.24-7", "name": "Anthropic 24/7 CFD", "typeID": 5},

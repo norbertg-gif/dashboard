@@ -1770,10 +1770,10 @@ def _search_etoro_instruments(q: str, limit: int = 12) -> list[dict]:
         s, n = sym.lower(), name.lower()
         if s == query:
             rank = 0
-        elif s.startswith(query):
+        elif s.startswith(query) or n.startswith(query):
+            # Rovnaká priorita pre zhodu na začiatku symbolu aj názvu — inak by
+            # „anthropic“ dalo neobchodovateľný Anthropic.IPO pred ANT.
             rank = 1
-        elif n.startswith(query):
-            rank = 2
         elif len(query) >= 2 and any(w.startswith(query) for w in n.replace(",", " ").split()):
             rank = 3
         elif len(query) >= 3 and query in n:
@@ -5370,12 +5370,11 @@ def etoro_status():
 # symbol -> instrumentId (immutable, cachujeme natrvalo)
 _instrument_id_cache: dict = {}
 
-def get_instrument_id(symbol: str, account: str = "1") -> int | None:
-    """Zistí instrumentId pre symbol cez eToro search. Cachuje natrvalo."""
-    sym = symbol.upper().strip()
+def _local_instrument_id(symbol: str) -> int | None:
+    """Presná zhoda symbolu v lokálnom eToro zozname inštrumentov, bez siete."""
+    sym = (symbol or "").upper().strip()
     if sym in _instrument_id_cache:
         return _instrument_id_cache[sym]
-    # Lokálny zoznam inštrumentov (bez sieťového volania) — presná zhoda symbolu.
     try:
         for iid, meta in load_instruments().items():
             if str(meta.get("symbol") or "").upper() == sym:
@@ -5383,6 +5382,17 @@ def get_instrument_id(symbol: str, account: str = "1") -> int | None:
                 return iid
     except Exception:
         pass
+    return None
+
+
+def get_instrument_id(symbol: str, account: str = "1") -> int | None:
+    """Zistí instrumentId pre symbol cez eToro search. Cachuje natrvalo."""
+    sym = symbol.upper().strip()
+    if sym in _instrument_id_cache:
+        return _instrument_id_cache[sym]
+    local = _local_instrument_id(sym)
+    if local is not None:
+        return local
     try:
         # Skús presný match cez internalSymbolFull parameter
         url = f"{ETORO_PROXY}/etoro/market-data/search?internalSymbolFull={sym}&fields=instrumentId,symbolName,internalSymbolFull&pageSize=20&account={account}"
@@ -5503,6 +5513,23 @@ def _merge_ohlcv(cached: dict, new_data: dict, last_cached_date: str, interval: 
             new_added += len(new_candles)
 
     return result
+
+
+def _ohlcv_raw_instrument_id(raw: dict | None) -> int | None:
+    """instrumentId, pre ktorý bola eToro odpoveď so sviečkami stiahnutá."""
+    try:
+        for group in (raw or {}).get("candles", []) or []:
+            value = group.get("instrumentId") or group.get("instrumentID")
+            if value is None:
+                for candle in group.get("candles", []) or []:
+                    value = candle.get("instrumentID") or candle.get("instrumentId")
+                    if value is not None:
+                        break
+            if value is not None:
+                return int(value)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return None
 
 
 def _flatten_ohlcv(raw: dict) -> list:
@@ -6069,6 +6096,18 @@ def get_ohlcv(
     raw = None
     iid = _instrument_id_cache.get(sym)
 
+    # Cache je kľúčovaná symbolom, ale sviečky nesú instrumentId. Ak symbol
+    # kedysi ukazoval na iný inštrument (napr. „vezmi prvý" pri vyhľadaní alebo
+    # eToro symbol znovu použitý — ANT 2026-12-04: ~4000 cudzia história +
+    # Anthropic za 115), stará cache sa zahodí, inak by sa k nej lepil tail.
+    if cached_raw:
+        cached_iid = _ohlcv_raw_instrument_id(cached_raw)
+        if cached_iid is not None:
+            iid = iid or _local_instrument_id(sym)
+            if iid is not None and int(iid) != cached_iid:
+                print(f"  OHLCV cache mismatch: {sym} {fetch_interval} cache iid {cached_iid} != {iid}, zahadzujem")
+                cached_raw = None
+
     if cached_raw:
         # Zisti počet a dátum sviečok v cache
         cached_candles = _flatten_ohlcv(cached_raw)
@@ -6120,7 +6159,8 @@ def get_ohlcv(
             print(f"  OHLCV full fetch: {sym} {fetch_interval} ({total} sviečok, max=1000)")
         except Exception as e:
             stale = cache_read(ohlcv_cache_path)
-            if stale:
+            stale_iid = _ohlcv_raw_instrument_id(stale) if stale else None
+            if stale and (stale_iid is None or int(iid) == stale_iid):
                 print(f"  OHLCV stale fallback: {sym}")
                 raw = stale
             else:
