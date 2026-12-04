@@ -1553,7 +1553,7 @@ async function loadPortfolioAttention(force = false) {
     return portfolioAttentionItems;
   }
   if (portfolioAttentionLoading) return portfolioAttentionLoading;
-  portfolioAttentionLoading = fetch(`${API}/api/investor/inbox`)
+  portfolioAttentionLoading = fetch(`${API}/api/investor/inbox`, {signal: AbortSignal.timeout(25000)})
     .then(async response => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const payload = await response.json();
@@ -2926,19 +2926,23 @@ const PORT_TICKER_SETS = {
 
 async function portSelectTickerSet(pid, choice) {
   const s = getPortState(pid);
-  const token = Symbol();
-  s.tickerSetToken = token;
+  s.tickerSetRequest?.abort();
+  const request = new AbortController();
+  s.tickerSetRequest = request;
   s.attentionOnly = choice === 'attention';
   s.tickerSet = s.attentionOnly ? '' : choice;
   s.tickerSetSymbols = null;
   s.tickerSetError = '';
   savePortState(pid);
   renderPortPanel(pid);
-  if (!s.tickerSet) return;
+  if (!s.tickerSet) {
+    s.tickerSetRequest = null;
+    return;
+  }
   try {
     const cols = parseInt(document.getElementById('col-sel')?.value) || 2;
-    const items = await fetchTickerSet(choice, s.account, {limit: Math.max(2, cols * 2)});
-    if (s.tickerSetToken !== token) return;
+    const items = await fetchTickerSet(choice, s.account, {limit: Math.max(2, cols * 2), signal: request.signal});
+    if (s.tickerSetRequest !== request) return;
     if (choice === 'clipboard' && !items.length) {
       s.tickerSet = '';
       s.tickerSetError = 'V schránke sa nenašli žiadne tickery.';
@@ -2946,9 +2950,11 @@ async function portSelectTickerSet(pid, choice) {
       s.tickerSetSymbols = new Set(items.map(item => normalizePortSymbol(item.symbol)));
     }
   } catch (error) {
-    if (s.tickerSetToken !== token) return;
+    if (s.tickerSetRequest !== request) return;
     s.tickerSet = '';
-    s.tickerSetError = 'Sadu sa nepodarilo načítať.';
+    s.tickerSetError = `Sadu sa nepodarilo načítať. ${error.message}`;
+  } finally {
+    if (s.tickerSetRequest === request) s.tickerSetRequest = null;
   }
   renderPortPanel(pid);
 }

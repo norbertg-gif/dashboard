@@ -498,6 +498,17 @@ select.sel:focus {
   align-items: center;
   gap: 6px;
 }
+.chart-set-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+#chart-set-status {
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.15;
+  max-width: 290px;
+}
 .tb-sep {
   width: 1px;
   align-self: stretch;

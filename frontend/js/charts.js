@@ -560,9 +560,9 @@ async function refreshPresetDropdown(sel) {
     .filter(n => !String(n).startsWith('__'))
     .sort();
   const selected = names.includes(sel) ? sel : '';
-  document.getElementById('preset-sel').innerHTML =
-    '<option value="">— vyber —</option>' +
-    names.map(n => `<option value="${n}"${n===selected?' selected':''}>${n}</option>`).join('');
+  const dropdown = document.getElementById('preset-sel');
+  dropdown.replaceChildren(new Option('— vyber —', ''), ...names.map(name => new Option(name, name)));
+  dropdown.value = selected;
 }
 async function loadPreset() {
   const name = document.getElementById('preset-sel').value; if (!name) return;
@@ -3201,11 +3201,12 @@ function clearChartPanelsForImport() {
     .forEach(panel => removePanel(panel.id));
 }
 
-async function readTickerClipboard() {
+async function readTickerClipboard(signal) {
   let text = '';
   try {
     if (navigator.clipboard?.readText) text = await navigator.clipboard.readText();
   } catch(e) {}
+  signal?.throwIfAborted();
   return parseTickerClipboardText(text || prompt('Vlož tickery oddelené čiarkou alebo novým riadkom.') || '');
 }
 
@@ -3226,33 +3227,50 @@ function openChartsForSymbols(symbols) {
   ids.forEach(id => loadChart(id));
   return ids;
 }
-async function fetchTickerSet(set, account, {positions, limit = 20} = {}) {
-  if (set === 'clipboard') return (await readTickerClipboard()).map(symbol => ({symbol}));
+async function fetchTickerSet(set, account, {limit = 20, signal} = {}) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort(signal.reason);
+  if (signal?.aborted) cancel();
+  else signal?.addEventListener('abort', cancel, {once: true});
+  const timeout = setTimeout(() => controller.abort(new Error('Vypršal čas načítania (25 s).')), 25000);
+  try {
+    controller.signal.throwIfAborted();
+    // Clipboard and shared portfolio data may not support aborting the underlying work.
+    const aborted = new Promise((_, reject) => {
+      controller.signal.addEventListener('abort', () => reject(controller.signal.reason), {once: true});
+    });
+    return await Promise.race([requestTickerSet(set, account, limit, controller.signal), aborted]);
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', cancel);
+  }
+}
+
+async function requestTickerSet(set, account, limit, signal) {
+  if (set === 'clipboard') return (await readTickerClipboard(signal)).map(symbol => ({symbol}));
   if (set === 'earnings-week') {
-    const data = await scannerCachedJson('earningsWidget:14', `${API}/api/earnings/calendar?days=14`, SCANNER_CLIENT_CACHE_MS.earningsWidget);
+    const data = await scannerCachedJson('earningsWidget:14', `${API}/api/earnings/calendar?days=14`, SCANNER_CLIENT_CACHE_MS.earningsWidget, false, signal);
     const sunday = new Date();
     sunday.setDate(sunday.getDate() + (7 - sunday.getDay()) % 7);
     const end = `${sunday.getFullYear()}-${String(sunday.getMonth() + 1).padStart(2, '0')}-${String(sunday.getDate()).padStart(2, '0')}`;
     return (data.items || []).filter(item => item.date && item.date <= end).map(item => ({symbol: item.ticker}));
   }
   if (set === 'attention') {
-    if (!positions) {
-      const response = await fetch(`${API}/api/etoro/portfolio?account=${encodeURIComponent(account)}`);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      positions = (await response.json()).positions;
-    }
+    const response = await fetch(`${API}/api/etoro/portfolio?account=${encodeURIComponent(account)}`, {signal});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const {positions} = await response.json();
     await loadPortfolioAttention(false);
     return Object.values(groupPortRowsByTicker(positions || []))
       .filter(row => portfolioAttentionReasonsForRow(row).length);
   }
   if (set === 'earnings-recent') {
-    const response = await fetch(`${API}/api/earnings/recent?days=14`);
+    const response = await fetch(`${API}/api/earnings/recent?days=14`, {signal});
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return ((await response.json()).items || []).map(item => ({symbol: item.ticker}));
   }
   const direction = set.endsWith('-up') ? 'up' : 'down';
   const portfolioOnly = set.startsWith('portfolio-');
-  const response = await fetch(`${API}/api/movers?account=${encodeURIComponent(account)}&n=${limit}&direction=${direction}&portfolio_only=${portfolioOnly ? 1 : 0}`);
+  const response = await fetch(`${API}/api/movers?account=${encodeURIComponent(account)}&n=${limit}&direction=${direction}&portfolio_only=${portfolioOnly ? 1 : 0}`, {signal});
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return (await response.json()).movers || [];
 }
@@ -3274,27 +3292,33 @@ function saveChartSetNoCrypto(el) {
   try { localStorage.setItem('td_set_no_crypto', el.checked ? '1' : '0'); } catch (e) {}
 }
 
-// Výber sa počas načítania NEzamyká (disabled): keď sa požiadavka zasekla,
-// ostal zamknutý až do refreshu stránky. Druhý výber počas načítania sa ignoruje
-// a po 25 s sa načítanie vzdá.
-let _chartSetLoading = false;
+let chartSetRequest = null;
 async function openChartTickerSet(select) {
   const set = select.value;
+  const label = select.selectedOptions[0]?.textContent;
   select.value = '';
-  if (!set || _chartSetLoading) return;
-  _chartSetLoading = true;
-  setStatus('Načítavam sadu…', '');
+  if (!set) return;
+  chartSetRequest?.abort();
+  const request = new AbortController();
+  chartSetRequest = request;
+  const status = document.getElementById('chart-set-status');
+  status.textContent = `Načítavam: ${label}…`;
+  const account = activeAccount || '1';
   try {
     const movers = /^(movers|portfolio)-/.test(set);
     const cols = parseInt(document.getElementById('col-sel')?.value) || 2;
     const want = movers ? Math.max(2, cols * 2) : 20;
     const noCrypto = chartSetNoCrypto();
-    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('vypršal čas (25 s)')), 25000));
-    let items = await Promise.race([fetchTickerSet(set, activeAccount || '1', {limit: movers && noCrypto ? 20 : want}), timeout]);
+    let items = await fetchTickerSet(set, account, {limit: movers && noCrypto ? 20 : want, signal: request.signal});
+    if (chartSetRequest !== request) return;
+    if (activeMainTab !== 'charts' || (activeAccount || '1') !== account) {
+      status.textContent = 'Sada sa neotvorila po zmene zobrazenia alebo účtu.';
+      return;
+    }
     if (noCrypto) items = items.filter(item => !isCryptoTicker(item.symbol));
     if (movers) items = items.slice(0, want);
     if (!items.length) {
-      setStatus('Sada neobsahuje žiadne tickery', 'warn');
+      status.textContent = set === 'clipboard' ? 'Schránka neobsahuje žiadne tickery.' : 'Sada neobsahuje žiadne tickery.';
       return;
     }
     if (movers) {
@@ -3315,18 +3339,19 @@ async function openChartTickerSet(select) {
     } else {
       openChartsForSymbols(items.map(item => item.symbol));
     }
-    setStatus(`Otváram ${Math.min(items.length, 20)} grafov`, 'ok');
+    status.textContent = `Otváram grafy: ${Math.min(items.length, 20)}`;
   } catch (error) {
-    setStatus(`Sadu sa nepodarilo načítať: ${error.message}`, 'err');
+    if (chartSetRequest === request) status.textContent = `Sadu sa nepodarilo načítať. ${error.message}`;
   } finally {
-    _chartSetLoading = false;
+    if (chartSetRequest === request) chartSetRequest = null;
   }
 }
 
 function openChartDisplaySettings(select) {
-  if (select.value === 'defaults') openChartDefaultsModal();
-  if (select.value === 'consensus') openConsensusSettingsModal();
+  const setting = select.value;
   select.value = '';
+  if (setting === 'defaults') openChartDefaultsModal();
+  if (setting === 'consensus') openConsensusSettingsModal();
 }
 
 // Jednorázový cache naplnený z batch fetchu — loadChart ho spotrebuje a zmaže

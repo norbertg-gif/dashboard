@@ -417,10 +417,10 @@ const SCANNER_CLIENT_CACHE_MS = {
 const scannerClientCache = {};
 let pc_oppLoading = false;
 
-async function scannerCachedJson(key, url, ttlMs, force = false) {
+async function scannerCachedJson(key, url, ttlMs, force = false, signal) {
   const hit = scannerClientCache[key];
   if (!force && hit && Date.now() - hit.ts < ttlMs) return hit.data;
-  const response = await fetch(url);
+  const response = await fetch(url, {signal});
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const data = await response.json();
   scannerClientCache[key] = { ts: Date.now(), data };
