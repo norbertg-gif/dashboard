@@ -17,6 +17,15 @@ if [ "$new" = "$cur" ]; then
   echo "Token už je $cur — nič nemením."
   exit 0
 fi
-sed -i "s/?v=${cur}/?v=${new}/g" "$HTML"
+# Prepíše token na KAŽDOM .js/.css tagu, nie len tie so starým tokenom
+# dashboard.css. Ručný bump len zmenených súborov (c34e21a, 2026-12-04) tokeny
+# rozdelil a skript potom ďalšie zmeny newsfeed.js ticho nebumpol — prehliadače
+# by držali starý JS. Takto sa rozdelenie samo zjednotí. Ikona (.png) ostáva.
+sed -i -E "s#(\.(js|css)\?v=)[A-Za-z0-9_-]+#\1${new}#g" "$HTML"
 count=$(grep -c "?v=${new}" "$HTML")
 echo "Token: ${cur} -> ${new} (${count} tagov)"
+left=$(grep -Eo '\.(js|css)\?v=[A-Za-z0-9_-]+' "$HTML" | grep -vc "?v=${new}" || true)
+if [ "$left" != "0" ]; then
+  echo "ERROR: ${left} tagov má iný token než ${new}" >&2
+  exit 1
+fi

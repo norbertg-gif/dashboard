@@ -5551,6 +5551,15 @@ class FinvizCsvPrimarySourceRegressionTests(unittest.TestCase):
         self.assertEqual(result["insider"]["recent"][0]["name"], "Finnhub Owner")
 
 
+class CacheTokenRegressionTests(unittest.TestCase):
+    def test_all_js_and_css_tags_share_one_cache_token(self):
+        # Rozdelené tokeny (2026-12-04) spôsobili, že zmena newsfeed.js sa
+        # nebumpla a prehliadače by držali starý JS pod `immutable` cache.
+        html = (Path(__file__).parent / "frontend" / "trading_dashboard.html").read_text(encoding="utf-8")
+        tokens = set(re.findall(r"\.(?:js|css)\?v=([A-Za-z0-9_-]+)", html))
+        self.assertEqual(len(tokens), 1, tokens)
+
+
 class NewsThesisGuardRegressionTests(unittest.TestCase):
     """Gemini Decision v2: strážca tézy + výsledok earnings (2026-12-04)."""
 
