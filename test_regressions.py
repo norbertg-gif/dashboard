@@ -5551,6 +5551,38 @@ class FinvizCsvPrimarySourceRegressionTests(unittest.TestCase):
         self.assertEqual(result["insider"]["recent"][0]["name"], "Finnhub Owner")
 
 
+class ChartHealthStructuralBadRegressionTests(unittest.TestCase):
+    def frame(self, closes, red_spikes=()):
+        idx = pd.date_range("2025-01-01", periods=len(closes), freq="B")
+        close = pd.Series(closes, index=idx, dtype=float)
+        df = pd.DataFrame({"Open": close * 1.002, "High": close * 1.01, "Low": close * 0.99,
+                           "Close": close, "Volume": 1_000_000.0}, index=idx)
+        for i in red_spikes:
+            df.iloc[i, df.columns.get_loc("Volume")] = 3_000_000.0
+            df.iloc[i, df.columns.get_loc("Open")] = df["Close"].iloc[i] * 1.02
+        return df
+
+    def test_mild_pullback_near_high_is_not_bad(self):
+        # AAPL 2026-12-03: 3,9 % pod maximom, len „pod EMA20“ + nižšie swing high +
+        # červené volume spiky. To je Risk, nie poškodený graf.
+        up = [100 + i * 0.5 for i in range(200)]
+        wiggle = [198.4, 199.4, 199.2, 198.3, 198.2, 195.8, 195.2, 194.8, 193.3, 191.3,
+                  193.3, 193.4, 191.9, 192.4, 194.0]
+        df = self.frame(up + wiggle, red_spikes=(-4, -2))
+        h = tb.chart_health(df, "daily")
+        # Presne AAPL vzor: tri mierne −1 = skóre −3, bez štrukturálneho dôvodu.
+        self.assertEqual(h["score"], -3, h)
+        self.assertEqual(set(h["reasons"]), {"cena pod EMA20", "nižšie swing high", "červené volume spiky"})
+        self.assertGreater(h["drawdown_pct"], -8)
+        self.assertEqual(h["status"], "risk", h)
+
+    def test_deep_drawdown_with_broken_trend_stays_bad(self):
+        up = [100 + i for i in range(150)]
+        down = [250 - i * 2.5 for i in range(60)]
+        h = tb.chart_health(self.frame(up + down), "daily")
+        self.assertEqual(h["status"], "bad", h)
+
+
 class CacheTokenRegressionTests(unittest.TestCase):
     def test_all_js_and_css_tags_share_one_cache_token(self):
         # Rozdelené tokeny (2026-12-04) spôsobili, že zmena newsfeed.js sa

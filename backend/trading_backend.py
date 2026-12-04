@@ -7625,6 +7625,11 @@ def chart_health(df: pd.DataFrame, timeframe: str = "daily") -> dict:
 
     score = 0
     reasons: list[str] = []
+    # Bad musí mať aspoň jeden ŠTRUKTURÁLNY dôvod (pod EMA20 aj EMA50, ďaleko od
+    # maxima, nižšie high aj low). AAPL 2026-12-03: 3,9 % pod maximom, weekly OK,
+    # ale „pod EMA20“ + „nižšie swing high“ + „červené volume spiky“ (3× −1) dali
+    # presne −3 = Bad a titul vyskočil v Inboxe ako poškodený graf.
+    structural = False
     e20 = float(ema20.iloc[-1])
     e10 = float(ema10.iloc[-1])
     e50 = float(ema50.iloc[-1]) if ema50 is not None else None
@@ -7635,6 +7640,7 @@ def chart_health(df: pd.DataFrame, timeframe: str = "daily") -> dict:
             reasons.append("cena nad EMA20/EMA50")
         elif last_close < e20 < e50:
             score -= 3
+            structural = True
             reasons.append("cena pod EMA20/EMA50")
         elif last_close < e20:
             score -= 1
@@ -7648,6 +7654,7 @@ def chart_health(df: pd.DataFrame, timeframe: str = "daily") -> dict:
             reasons.append("krátky trend nad EMA20")
         elif e10 < e20 and last_close < e20:
             score -= 2
+            structural = True
             reasons.append("krátky trend pod EMA20")
 
     window_high = float(high.tail(min(len(high), 126)).max())
@@ -7656,9 +7663,11 @@ def chart_health(df: pd.DataFrame, timeframe: str = "daily") -> dict:
     warn_dd = -20 if timeframe == "daily" else -18
     if drawdown <= bad_dd:
         score -= 3
+        structural = True
         reasons.append(f"hlboko pod maximom ({drawdown:.0f}%)")
     elif drawdown <= warn_dd:
         score -= 1
+        structural = True
         reasons.append(f"ďaleko od maxima ({drawdown:.0f}%)")
 
     highs = _last_swing_points(high.tail(120).values, "high", lookback=120, radius=2)
@@ -7669,6 +7678,7 @@ def chart_health(df: pd.DataFrame, timeframe: str = "daily") -> dict:
         higher_low = lows[-1][1] > lows[-2][1]
         if lower_high and lower_low:
             score -= 3
+            structural = True
             reasons.append("nižšie high aj low")
         elif lower_high:
             score -= 1
@@ -7697,7 +7707,7 @@ def chart_health(df: pd.DataFrame, timeframe: str = "daily") -> dict:
 
     if score >= 2:
         status, label = "ok", "OK"
-    elif score <= -3:
+    elif score <= -3 and structural:
         status, label = "bad", "Bad"
     else:
         status, label = "risk", "Risk"
