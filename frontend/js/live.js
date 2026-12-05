@@ -194,10 +194,8 @@ function rememberLiveInstruments(rows) {
   scheduleWsReconciliation();
 }
 
-function updatePositionRowsWithLive(rows, sym, livePrice, priceObj) {
-  let touched = false;
-  for (const pos of (rows || [])) {
-    if ((pos.symbol || '').toUpperCase() !== sym) continue;
+function updatePositionRowsWithLive(rows, livePrice, priceObj) {
+  for (const pos of rows) {
     pos.currentRate = livePrice;
     pos._livePnl = estimatePositionLivePnl(pos, livePrice, priceObj);
     const previousClose = Number(pos._previousClose ?? pos.previousClose ?? 0);
@@ -208,14 +206,13 @@ function updatePositionRowsWithLive(rows, sym, livePrice, priceObj) {
       pos._liveDailyPnl = (dailyValuationPrice - previousClose) * units * direction;
       pos.dailyPnl = pos._liveDailyPnl;
     }
-    touched = true;
   }
-  return touched;
 }
 
 function applyPredictiveLivePrice(sym, livePrice) {
+  if (activeMainTab !== 'predictive' || document.hidden) return;
   const activeSym = (document.getElementById('tickerInput')?.value || '').trim().toUpperCase();
-  if (!activeSym || activeSym !== sym || !pc_lastData) return;
+  if (!activeSym || activeSym !== sym || pc_lastData?.ticker !== sym) return;
   if (typeof pc_refreshPositionLabels === 'function') pc_refreshPositionLabels();
   const daily = pc_lastData.daily_candles;
   if (Array.isArray(daily) && daily.length) {
@@ -300,44 +297,71 @@ function onLivePriceUpdate(instrumentId) {
 
 function flushLivePriceUpdates() {
   _liveFlushTimer = null;
-  const ids = [..._livePending];
-  _livePending.clear();
-  const syms = new Set();
-  for (const iid of ids) {
-    const sym = applyLivePriceUpdate(iid);
-    if (sym) syms.add(sym);
+  if (!_livePending.size) return;
+  const quotes = new Map();
+  for (const iid of _livePending) {
+    const quote = readLiveQuote(iid);
+    if (!quote) continue;
+    lastAppliedQuoteMs[iid] = quote.tickMs;
+    quotes.set(iid, quote);
   }
-  if (!syms.size && !ids.length) return;
+  _livePending.clear();
+  if (!quotes.size) return;
+
+  const states = Object.entries(portState);
+  const snapshots = new Set([...states.map(([, state]) => state?.data), ...Object.values(portfolioAccountData)]);
+  snapshots.delete(undefined);
+  snapshots.delete(null);
+  const rowsById = livePortfolioRowsByInstrument(quotes, snapshots);
+  const syms = new Set();
+  for (const [iid, quote] of quotes) {
+    const { livePrice, price } = quote;
+    applyLiveWatchlistPrice(iid, livePrice);
+    const { positions, orders } = rowsById.get(iid);
+    updatePositionRowsWithLive(positions, livePrice, price);
+    for (const order of orders) order.currentRate = livePrice;
+    for (const row of positions) if (row.symbol) syms.add(row.symbol.toUpperCase());
+    for (const row of orders) if (row.symbol) syms.add(row.symbol.toUpperCase());
+  }
+  const portfolioVisible = activeMainTab === 'portfolio';
+  const aggregateIndex = portfolioVisible && syms.size ? portfolioLiveAggregateIndex() : null;
+  refreshVisibleLiveCharts(quotes, aggregateIndex);
   if (activeMainTab === 'rates') updateRatesCells();
   if (!syms.size) return;
+  for (const data of snapshots) recalcPortfolioLiveSummary(data);
   // Skryté Portfólio netreba patchovať: switchMainTab('portfolio') ho prekreslí
   // celé z aktuálnych dát (renderPortMainView → renderPortPanel).
-  const portfolioVisible = activeMainTab === 'portfolio';
-  for (const [pid, state] of Object.entries(portState)) {
+  for (const [pid, state] of portfolioVisible ? states : []) {
     if (!state?.data) continue;
-    recalcPortfolioLiveSummary(state.data);
-    if (!portfolioVisible) continue;
     updatePortfolioSummaryDom(pid, state.data);
     // Filtrované/zoradené riadky raz za dávku — zdieľajú ich bunky, SPOLU aj triedenie.
-    const rows = getFilteredPositions(state);
-    for (const sym of syms) {
-      updatePortfolioTickerRowsDom(pid, state, sym, true, rows);
-      if (typeof updatePortfolioOrderRowsDom === 'function') updatePortfolioOrderRowsDom(pid, state, sym);
-    }
+    const rows = getFilteredPositions(state, aggregateIndex);
+    updatePortfolioTickerRowsDom(pid, state, syms, rows);
+    updatePortfolioOrderRowsDom(pid, state, syms);
     updatePortfolioTotalsDom(pid, state, rows);
     if (typeof reorderPortRowsIfSorted === 'function') reorderPortRowsIfSorted(pid, state, rows);
-  }
-  for (const data of Object.values(portfolioAccountData)) {
-    if (!data || Object.values(portState).some(state => state?.data === data)) continue;
-    recalcPortfolioLiveSummary(data);
   }
   updateHeaderEquities();
   if (typeof updateHomeKpiLive === 'function') updateHomeKpiLive();
 }
 
-// Aplikuje jeden tick na dáta, watchlist a grafy. Súhrnné prepočty Portfólia
-// robí volajúci (flushLivePriceUpdates) raz za dávku. Vracia symbol alebo null.
-function applyLivePriceUpdate(instrumentId) {
+function livePortfolioRowsByInstrument(quotes, snapshots) {
+  const data = [...snapshots];
+  const byId = new Map([...quotes.keys()].map(id => [id, { positions: new Set(), orders: new Set() }]));
+  const addRows = (lists, kind) => {
+    for (const rows of new Set(lists)) {
+      for (const row of rows || []) {
+        const iid = Number(row.instrumentId) || instrumentIdCache[(row.symbol || '').toUpperCase()];
+        byId.get(iid)?.[kind].add(row);
+      }
+    }
+  };
+  addRows([etoroPositions, ...Object.values(etoroPositionsAll), ...data.map(snapshot => snapshot.positions)], 'positions');
+  addRows([...Object.values(etoroOrdersAll), ...data.map(snapshot => snapshot.orders)], 'orders');
+  return byId;
+}
+
+function readLiveQuote(instrumentId) {
   const price = wsLivePrices[instrumentId];
   if (!price) return;
   const livePrice = [price.last, price.bid, price.ask]
@@ -345,11 +369,13 @@ function applyLivePriceUpdate(instrumentId) {
     .find(v => Number.isFinite(v) && v > 0);
   if (!Number.isFinite(livePrice)) return;
   const tickMs = liveQuoteTimeMs(price.date);
-  if (!Number.isFinite(tickMs) || tickMs < (lastAppliedQuoteMs[instrumentId] ?? -Infinity)) return;
-  lastAppliedQuoteMs[instrumentId] = tickMs;
-  const sym = symbolForInstrumentId(instrumentId);
+  if (Number.isFinite(tickMs) && tickMs >= (lastAppliedQuoteMs[instrumentId] ?? -Infinity)) {
+    return { price, livePrice, tickMs };
+  }
+}
 
-  // 1. Watchlist sidebar — patchni len cenu/% bunky, nerob full re-render ani
+function applyLiveWatchlistPrice(instrumentId, livePrice) {
+  // Watchlist sidebar — patchni len cenu/% bunky, nerob full re-render ani
   // localStorage/server save na každý tick (viacero tickov/s pri likvidnom
   // tickeri by inak stálo desiatky ms + zbytočný PUT /api/watchlist).
   // chg sa počíta proti dennému previousClose (z fetchWatchlistPrice), nie
@@ -363,60 +389,65 @@ function applyLivePriceUpdate(instrumentId) {
       if (typeof updateSidebarPriceCell === 'function') updateSidebarPriceCell(item.symbol);
     }
   }
+}
 
-  // 2. Dáta pozícií (Ceny tab a súhrnné DOM prepočty robí flushLivePriceUpdates)
-  if (sym) {
-    updatePositionRowsWithLive(etoroPositions, sym, livePrice, price);
-    for (const rows of Object.values(etoroPositionsAll || {})) {
-      updatePositionRowsWithLive(rows, sym, livePrice, price);
-    }
-    for (const state of Object.values(portState)) {
-      if (!state?.data) continue;
-      updatePositionRowsWithLive(state.data.positions, sym, livePrice, price);
-      if (typeof updateOrderRowsWithLive === 'function') updateOrderRowsWithLive(state.data.orders, sym, livePrice);
-    }
-    for (const data of Object.values(portfolioAccountData)) {
-      if (!data || Object.values(portState).some(state => state?.data === data)) continue;
-      updatePositionRowsWithLive(data.positions, sym, livePrice, price);
-      if (typeof updateOrderRowsWithLive === 'function') updateOrderRowsWithLive(data.orders, sym, livePrice);
-    }
-    applyPredictiveLivePrice(sym, livePrice);
+function refreshVisibleLiveCharts(quotes = null, aggregateIndex = null) {
+  if (document.hidden) return;
+  if (activeMainTab === 'predictive') {
+    const sym = document.getElementById('tickerInput')?.value.trim().toUpperCase();
+    const iid = instrumentIdCache[sym];
+    const quote = quotes ? quotes.get(iid) : readLiveQuote(iid);
+    if (quote) applyPredictiveLivePrice(sym, quote.livePrice);
+    return;
   }
+  let gridId;
+  if (activeMainTab === 'charts') gridId = 'grid';
+  else if (activeMainTab === 'verdict') gridId = 'verdict-grid';
+  else if (activeMainTab === 'portfolio') {
+    const dock = document.getElementById('chart-dock');
+    if (!dock || dock.classList.contains('hidden') || dock.classList.contains('tab-hidden')) return;
+    gridId = 'dock-grid';
+  } else return;
 
-  // 4. Grafy — aktualizuj poslednú sviečku live cenou
-  for (const [pid, r] of Object.entries(registry)) {
-    const panelSym = document.getElementById(pid)?.querySelector('.p-sym')?.value?.trim()?.toUpperCase();
-    if (!panelSym) continue;
-    const panelIid = instrumentIdCache[panelSym];
-    if (Number(panelIid) !== Number(instrumentId)) continue;
-    // Aktualizuj p-price badge
-    const priceEl = document.getElementById(pid)?.querySelector('.p-price');
-    if (priceEl) priceEl.textContent = fmtPrice(livePrice);
-    // HA is server-derived from raw OHLC, which the client does not have. Do not
-    // blend a raw live price into a derived candle; a stale HA candle is truthful.
-    if (r.candleSeries && r._chartData?.length && !r.indicators?.ha) {
-      const last = r._chartData[r._chartData.length - 1];
-      if (last) {
-        try {
-          const interval = document.getElementById(pid)?.querySelector('.interval-sel')?.value;
-          const state = r._liveCandle?.time === last.time ? r._liveCandle : last;
-          const update = updateLiveCandle(state, livePrice, tickMs, interval);
-          if (!update) continue;
-          if (update.rolled) r._chartData.push(update.candle);
-          else r._chartData[r._chartData.length - 1] = update.candle;
-          if (r._rawChartData?.length) {
-            if (update.rolled) r._rawChartData.push({ ...update.candle, volume: 0 });
-            else r._rawChartData[r._rawChartData.length - 1] = { ...r._rawChartData[r._rawChartData.length - 1], ...update.candle };
-          }
-          r._liveCandle = update.candle;
-          r.candleSeries.update(update.candle);
-          if (update.rolled) r.volSeries?.update({ time: update.candle.time, value: 0, color: '#00c99a22' });
-        } catch(e) {}
-      }
+  const grid = document.getElementById(gridId);
+  if (!grid) return;
+  const panels = grid.classList.contains('has-maximized') ? [grid.querySelector('.maximized')] : grid.children;
+  for (const panel of panels) {
+    if (!panel) continue;
+    const r = registry[panel.id];
+    if (!r) continue;
+    const symbol = panel.querySelector('.p-sym')?.value.trim().toUpperCase();
+    const iid = instrumentIdCache[symbol];
+    const quote = quotes ? quotes.get(iid) : readLiveQuote(iid);
+    if (quote) paintLivePanelQuote(panel, r, quote);
+    if (quote || !quotes) {
+      aggregateIndex ??= portfolioLiveAggregateIndex();
+      updateChartLiveBadges(panel.id, aggregateIndex);
     }
-    updateChartLiveBadges(pid);
   }
-  return sym || null;
+}
+
+function paintLivePanelQuote(panel, r, { livePrice, tickMs }) {
+  const priceEl = panel.querySelector('.p-price');
+  if (priceEl) priceEl.textContent = fmtPrice(livePrice);
+  // HA candles are derived from raw OHLC; a raw quote cannot update them.
+  const last = r._chartData?.at(-1);
+  if (!r.candleSeries || !last || r.indicators?.ha) return;
+  try {
+    const interval = panel.querySelector('.interval-sel')?.value;
+    const state = r._liveCandle?.time === last.time ? r._liveCandle : last;
+    const update = updateLiveCandle(state, livePrice, tickMs, interval);
+    if (!update) return;
+    if (update.rolled) r._chartData.push(update.candle);
+    else r._chartData[r._chartData.length - 1] = update.candle;
+    if (r._rawChartData?.length) {
+      if (update.rolled) r._rawChartData.push({ ...update.candle, volume: 0 });
+      else r._rawChartData[r._rawChartData.length - 1] = { ...r._rawChartData.at(-1), ...update.candle };
+    }
+    r._liveCandle = update.candle;
+    r.candleSeries.update(update.candle);
+    if (update.rolled) r.volSeries?.update({ time: update.candle.time, value: 0, color: '#00c99a22' });
+  } catch(e) {}
 }
 
 async function wsSubscribeSymbol(sym) {

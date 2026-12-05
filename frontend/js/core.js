@@ -211,6 +211,23 @@ function symbolForInstrumentId(instrumentId) {
   const iid = Number(instrumentId);
   return Object.entries(instrumentIdCache).find(([, id]) => Number(id) === iid)?.[0] || null;
 }
+
+class TickerLruCache extends Map {
+  get(key) {
+    if (!super.has(key)) return undefined;
+    const value = super.get(key);
+    super.delete(key);
+    super.set(key, value);
+    return value;
+  }
+
+  set(key, value) {
+    super.delete(key);
+    super.set(key, value);
+    if (this.size > 30) super.delete(this.keys().next().value);
+    return this;
+  }
+}
 const _logoMap = {};
 async function loadLogoMap() {
   try { const r = await fetch(`${API}/api/logo-map`); if (r.ok) Object.assign(_logoMap, await r.json()); } catch(e) {}
@@ -365,6 +382,8 @@ function switchMainTab(tab) {
     initVerdictView(previousContextTicker);
   }
   if (typeof syncChartDockVisibilityForTab === 'function') syncChartDockVisibilityForTab();
+  refreshVisibleLiveCharts();
+  syncMarketBreadthRetry();
   // Názov browser tabu podľa otvorenej záložky — pri viacerých oknách
   // dashboardu je hneď vidno, kde čo je
   const TAB_TITLES = { home: 'Home', news: 'Správy', charts: 'Grafy', portfolio: 'Portfólio', history: 'História',

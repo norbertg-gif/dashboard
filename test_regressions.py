@@ -376,7 +376,8 @@ class PortfolioDropsRegressionTests(unittest.TestCase):
     def test_saved_layout_without_drops_keeps_new_card(self):
         script = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
-const context = { localStorage: {getItem: () => JSON.stringify([['plan','calendar'],['inbox','radar'],['ema200']])} };
+const context = { TickerLruCache:Map,
+  localStorage: {getItem: () => JSON.stringify([['plan','calendar'],['inbox','radar'],['ema200']])} };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync('frontend/js/scanner.js','utf8'), context);
 vm.runInContext(`
@@ -782,11 +783,14 @@ for (const [interval, seconds] of Object.entries({'1m':60,'5m':300,'15m':900,'30
 const fs=require('fs'), vm=require('vm'), assert=require('node:assert/strict');
 const updates=[];
 class Clock extends Date { static now(){ return Date.parse('2026-09-05T12:00:00Z'); } }
+const panel={id:'p',querySelector:s=>s==='.p-sym'?{value:'AAPL'}:s==='.interval-sel'?{value:'1d'}:{}};
+const grid={children:[panel],classList:{contains:()=>false}};
 const c={Date:Clock,console,watchlist:[],activeMainTab:'charts',setTimeout:()=>1,
-  symbolForInstrumentId:()=>null,instrumentIdCache:{AAPL:1},fmtPrice:String,updateChartLiveBadges:()=>{},
+  instrumentIdCache:{AAPL:1},fmtPrice:String,updateChartLiveBadges:()=>{},portfolioLiveAggregateIndex:()=>new Map(),
+  etoroPositions:[],portState:{},portfolioAccountData:{},
   registry:{p:{indicators:{ha:false},_chartData:[{time:'2026-09-04',open:100,high:110,low:90,close:100}],
     candleSeries:{update:x=>updates.push(x)}}},
-  document:{getElementById:()=>({querySelector:s=>s==='.p-sym'?{value:'AAPL'}:s==='.interval-sel'?{value:'1d'}:{}})}};
+  document:{getElementById:id=>id==='grid'?grid:null}};
 vm.createContext(c);
 vm.runInContext(fs.readFileSync('frontend/js/live.js','utf8'),c);
 function tick(date,last) {
@@ -816,15 +820,18 @@ assert.equal(vm.runInContext("updateLiveCandle({time:'2026-09-07'}, 1, Date.pars
         # karte to zahltilo hlavné vlákno — <select> sa otváral aj 10 s.
         script = """
 const fs=require('fs'), vm=require('vm'), assert=require('node:assert/strict');
-const calls={totals:0,rows:0,header:0,summary:0,filtered:0}; let timers=0;
+const calls={totals:0,rows:0,header:0,summary:0,filtered:0,valuation:0}; let timers=0;
+const positions=[{symbol:'AAPL',instrumentId:1},{symbol:'MSFT',instrumentId:'2'}];
+const snapshot={positions,orders:[]};
 const c={Date,console,watchlist:[],activeMainTab:'portfolio',registry:{},instrumentIdCache:{},
   setTimeout:()=>{timers++;return 1;},
-  symbolForInstrumentId:id=>({1:'AAPL',2:'MSFT'})[id],
-  etoroPositions:[],portfolioAccountData:{},
-  portState:{p1:{view:'ticker',data:{positions:[],orders:[]}}},
-  updatePositionRowsWithLive:()=>{},document:{getElementById:()=>null},
+  etoroPositions:positions,portfolioAccountData:{'1':snapshot},
+  portState:{p1:{view:'ticker',data:snapshot}},
+  estimatePositionLivePnl:()=>{calls.valuation++;return 0;},valuationPriceForDirection:()=>100,
+  document:{getElementById:()=>null},portfolioLiveAggregateIndex:()=>new Map(),
   recalcPortfolioLiveSummary:()=>{},updatePortfolioSummaryDom:()=>calls.summary++,
-  updatePortfolioTickerRowsDom:(pid,s,sym,skip,rows)=>{assert.equal(skip,true);assert.ok(rows);calls.rows++;},
+  updatePortfolioTickerRowsDom:(pid,s,syms,rows)=>{assert.equal(syms.size,2);assert.ok(rows);calls.rows++;},
+  updatePortfolioOrderRowsDom:()=>{},
   getFilteredPositions:()=>{calls.filtered++;return [];},
   updatePortfolioTotalsDom:()=>calls.totals++,updateHeaderEquities:()=>calls.header++};
 vm.createContext(c);
@@ -836,12 +843,47 @@ for (let i=0;i<30;i++) for (const id of [1,2]) {
 }
 assert.equal(timers,1);
 vm.runInContext('flushLivePriceUpdates()',c);
-assert.deepEqual(calls,{totals:1,rows:2,header:1,summary:1,filtered:1});
+assert.deepEqual(calls,{totals:1,rows:1,header:1,summary:1,filtered:1,valuation:2});
 // Skryté Portfólio sa nepatchuje (pri prepnutí sa prekreslí celé), hlavička áno.
 c.activeMainTab='charts';
 c.q={last:200,date:new Date(Date.UTC(2026,11,4,16)).toISOString(),id:1};
 vm.runInContext('wsLivePrices[q.id]=q;onLivePriceUpdate(q.id);flushLivePriceUpdates()',c);
-assert.deepEqual(calls,{totals:1,rows:2,header:2,summary:1,filtered:1});
+assert.deepEqual(calls,{totals:1,rows:1,header:2,summary:1,filtered:1,valuation:3});
+"""
+        subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+    def test_live_charts_skip_hidden_views_and_catch_up_from_latest_quote(self):
+        script = """
+const fs=require('fs'), vm=require('vm'), assert=require('node:assert/strict');
+let indexes=0, badges=0, painted=0, predictive=0;
+const aggregate = new Map();
+const candle = {time:'2026-12-04',open:100,high:100,low:100,close:100};
+const panel = id=>({id,querySelector:s=>s==='.p-sym'?{value:'AAPL'}:{value:'1d'}});
+const grid = {children:[panel('a'),panel('b')],classList:{contains:()=>false}};
+const dock = {classList:{contains:name=>name==='tab-hidden'}};
+const ids={grid,'chart-dock':dock,tickerInput:{value:'AAPL'}};
+const c={watchlist:[],etoroPositions:[],portState:{},portfolioAccountData:{},activeMainTab:'portfolio',
+  registry:{a:{_chartData:[{...candle}],candleSeries:{update:()=>painted++}},
+            b:{_chartData:[{...candle}],candleSeries:{update:()=>painted++}}},
+  instrumentIdCache:{AAPL:1},document:{getElementById:id=>ids[id]},setTimeout:()=>1,fmtPrice:String,
+  pc_lastData:{ticker:'AAPL',daily_candles:[{...candle}]},
+  pc_dailySeries:{update:()=>predictive++},pc_dailyMainSeries:null,
+  portfolioLiveAggregateIndex:()=>{indexes++;return aggregate;},
+  updateChartLiveBadges:(id,index)=>{assert.equal(index,aggregate);badges++;}};
+vm.createContext(c);
+vm.runInContext(fs.readFileSync('frontend/js/live.js','utf8'),c);
+const run=code=>vm.runInContext(code,c);
+run("wsLivePrices[1]={last:110,date:'2026-12-04T15:00:00Z'};onLivePriceUpdate(1);flushLivePriceUpdates()");
+assert.deepEqual([indexes,badges,painted,predictive],[0,0,0,0]);
+c.activeMainTab='charts';
+run('refreshVisibleLiveCharts()');
+assert.deepEqual([indexes,badges,painted,predictive],[1,2,2,0]);
+run("wsLivePrices[1]={last:112,date:'2026-12-04T16:00:00Z'};onLivePriceUpdate(1);flushLivePriceUpdates()");
+assert.deepEqual([indexes,badges,painted,predictive],[2,4,4,0]);
+c.activeMainTab='predictive';
+run('refreshVisibleLiveCharts()');
+assert.equal(predictive,1);
+assert.equal(c.pc_lastData.daily_candles[0].close,112);
 """
         subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
@@ -889,7 +931,7 @@ const document={getElementById:()=>panel};
 const API='', CHART_INITIAL_BARS=300, CHART_HISTORY_PAGE=300, activeAccount='1', activePanelId=null;
 let maximizedPanelId=null;
 const scheduleWsReconciliation=()=>{}, applyChartPortfolioFlag=()=>{}, ensureHoldingsForChartFlags=()=>{},
-  getActiveIndicators=()=>'', ohlcvBatchKey=()=>'', ohlcvBatchTake=()=>null, saveLayout=()=>{}, renderSidebar=()=>{};
+  getActiveIndicators=()=>'', ohlcvBatchKey=()=>'', ohlcvBatchTake=()=>null, saveLayout=()=>{}, scheduleSidebarRender=()=>{};
 let requests=[], touches=0;
 const fetch=async (url,{signal})=>({
   ok:true,json:()=>new Promise(resolve=>requests.push({resolve,signal})),
@@ -1028,6 +1070,226 @@ class SignalsLogRegressionTests(unittest.TestCase):
             changed, = merge.call_args.args
             self.assertEqual(set(changed["TEST"]), {self.day})
             self.assertEqual(changed["TEST"][self.day]["context"], context)
+
+
+class DashboardPerformanceRegressionTests(unittest.TestCase):
+    def test_sidebar_updates_coalesce_on_the_next_frame(self):
+        script = ChartLiveAndMarkerRegressionTests._js_functions(
+            "frontend/js/watchlist.js", ["scheduleSidebarRender"]
+        ) + """
+const assert=require('node:assert/strict');
+let sidebarRenderFrame=null, callback, requests=0, renders=0;
+const requestAnimationFrame=fn=>{callback=fn; return ++requests;};
+const renderSidebar=()=>renders++;
+for (let i=0;i<40;i++) scheduleSidebarRender();
+assert.equal(requests,1);
+assert.equal(renders,0);
+callback();
+assert.equal(renders,1);
+scheduleSidebarRender();
+assert.equal(requests,2);
+callback();
+assert.equal(renders,2);
+"""
+        subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+    def test_verdict_cache_is_lru_and_preserves_expiry(self):
+        script = """
+const fs=require('fs'), vm=require('vm'), assert=require('node:assert/strict');
+let now=1000, charts=0;
+const input={value:''}, content={};
+const c={Date:{now:()=>now},window:{location:{hostname:'localhost'}},
+  localStorage:{getItem:()=>null,setItem(){}},
+  document:{getElementById:id=>({verdictTickerInput:input,verdictContent:content})[id]},
+  pc_lastData:null,_marketCtx:{},loadMarketContext:async()=>{},
+  fetch:async url=>{if(url.startsWith('/api/chart?')) charts++;return {ok:true,json:async()=>({})};}};
+vm.createContext(c);
+for (const name of ['core','verdict']) vm.runInContext(fs.readFileSync('frontend/js/'+name+'.js','utf8'),c);
+const run=code=>vm.runInContext(code,c);
+run(`loadVerdictBuildData=async()=>{};
+  renderInvestorVerdict=renderTrendVerdict=buildInvestorVerdict=buildTrendVerdict=()=>{};`);
+const load=async sym=>{input.value=sym;await run('loadVerdict()');};
+(async()=>{
+  for(let i=0;i<30;i++) await load('T'+i);
+  await load('T0');
+  assert.equal(charts,30);
+  await load('T30');
+  assert.equal(run("verdictCache.size"),30);
+  assert.equal(run("verdictCache.has('T1')"),false);
+  assert.equal(run("verdictCache.has('T0')"),true);
+  now+=600001;
+  await load('T0');
+  assert.equal(charts,32);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+    def test_market_breadth_retry_has_one_timer_and_stops_when_hidden_or_ready(self):
+        script = """
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+let seq=0, fetches=0, ready=false;
+const timers=new Map();
+const c={activeMainTab:'scanner',TickerLruCache:Map,
+  localStorage:{getItem:()=>null},
+  document:{hidden:false,getElementById:()=>null},
+  setTimeout:fn=>{timers.set(++seq,fn); return seq;},
+  clearTimeout:id=>timers.delete(id),
+  fetch:async()=>{fetches++;return {ok:true,json:async()=>({breadth:{above_ema50_pct:ready?51:null}})};}};
+vm.createContext(c);
+vm.runInContext(fs.readFileSync('frontend/js/scanner.js','utf8'),c);
+const run=code=>vm.runInContext(code,c);
+(async()=>{
+  await Promise.all([run('loadMarketContext(true)'),run('loadMarketContext(true)')]);
+  assert.equal(fetches,1);
+  assert.equal(timers.size,1);
+  c.activeMainTab='verdict';
+  run('syncMarketBreadthRetry()');
+  assert.equal(timers.size,0);
+  c.activeMainTab='scanner';
+  run('syncMarketBreadthRetry()');
+  assert.equal(timers.size,1);
+  c.document.hidden=true;
+  run('syncMarketBreadthRetry()');
+  assert.equal(timers.size,0);
+  c.document.hidden=false;
+  run('syncMarketBreadthRetry()');
+  assert.equal(timers.size,1);
+  ready=true;
+  await run('loadMarketContext(true)');
+  assert.equal(timers.size,0);
+  assert.equal(fetches,2);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+    def test_live_sort_leaves_rows_with_unchanged_rank_in_place(self):
+        script = ChartLiveAndMarkerRegressionTests._js_functions(
+            "frontend/js/portfolio.js", ["reorderPortRowsIfSorted"]
+        ) + """
+const assert=require('node:assert/strict');
+const moved=[], measured=[];
+const nodes=['A','B','C','D'].map(key=>({key,style:{},
+  getAttribute:()=> 'main-'+key,
+  get nextElementSibling(){return nodes[nodes.indexOf(this)+1]||null;},
+  getBoundingClientRect(){measured.push(key);return {top:nodes.indexOf(this)*10};}}));
+const tbody={querySelectorAll:()=>nodes,insertBefore(row,next){
+  moved.push(row.key);
+  nodes.splice(nodes.indexOf(row),1);
+  nodes.splice(next?nodes.indexOf(next):nodes.length,0,row);
+},addEventListener(){},removeEventListener(){}};
+const document={getElementById:()=>({querySelector:()=>({parentElement:tbody})})};
+const setTimeout=()=>1,clearTimeout=()=>{};
+const sort=keys=>reorderPortRowsIfSorted('main',{},keys.map(symbol=>({symbol})));
+sort(['A','B','C','D']);
+assert.deepEqual(moved,[]);
+assert.deepEqual(measured,[]);
+sort(['A','C','B','D']);
+assert.deepEqual(nodes.map(node=>node.key),['A','C','B','D']);
+assert.deepEqual(moved,['B']);
+assert.deepEqual([...new Set(measured)].sort(),['B','C']);
+"""
+        subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+    def test_scanner_replaces_the_resize_observer_on_rerender(self):
+        script = ChartLiveAndMarkerRegressionTests._js_functions(
+            "frontend/js/scanner.js", ["setupScannerAuxDragAndDrop"]
+        ) + """
+const assert=require('node:assert/strict');
+let scannerAuxResizeObserver=null;
+const observed=[], disconnected=[];
+const window={_scannerAuxResizeBound:true}, getScannerAuxColumnCount=()=>3;
+class ResizeObserver {
+  observe(grid){this.grid=grid;observed.push(grid);}
+  disconnect(){disconnected.push(this.grid);}
+}
+const oldGrid={addEventListener(){}}, newGrid={addEventListener(){}};
+setupScannerAuxDragAndDrop(oldGrid);
+setupScannerAuxDragAndDrop(newGrid);
+assert.deepEqual(observed,[oldGrid,newGrid]);
+assert.deepEqual(disconnected,[oldGrid]);
+"""
+        subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+    def test_live_portfolio_cell_queries_are_scoped_to_the_table_container(self):
+        script = ChartLiveAndMarkerRegressionTests._js_functions(
+            "frontend/js/portfolio.js", ["updatePortfolioTickerRowsDom", "updatePortfolioOrderRowsDom"]
+        ) + """
+const assert=require('node:assert/strict');
+const cells={};
+const container={querySelectorAll:s=>[cells[s]??={}]};
+const document={getElementById:id=>{assert.equal(id,'port-inner-main');return container;}};
+const fmtPortVal=String, portWeeklyPct=()=>2;
+const row={symbol:'AAA',currentRate:11,pnl:4,amount:20};
+const order={symbol:'AAA',orderId:1,currentRate:11,rate:12};
+const state={view:'ticker',data:{positions:[row],orders:[order]}};
+updatePortfolioTickerRowsDom('main',state,new Set(['AAA']),[row,{symbol:'BBB'}]);
+updatePortfolioOrderRowsDom('main',state,new Set(['AAA']));
+assert.equal(Object.keys(cells).length,7);
+assert.equal(cells['[data-port-cell="main-AAA-currentRate"]'].innerHTML,'11');
+assert.equal(cells['[data-port-order-current="main-AAA-1"]'].textContent,'11.0000');
+"""
+        subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+    def test_dip_import_parses_in_a_worker_thread(self):
+        class FakeRequest:
+            async def body(self):
+                return b"xlsx"
+
+        async def import_on_event_loop():
+            loop_thread = threading.get_ident()
+
+            def parse(raw, filename):
+                self.assertNotEqual(threading.get_ident(), loop_thread)
+                self.assertEqual((raw, filename), (b"xlsx", "dip.xlsx"))
+                return {"_meta": {"count": 3, "filename": filename}}
+
+            with patch.object(tb, "parse_dip_ranking_xlsx", side_effect=parse), \
+                 patch.object(tb, "save_dip_scores") as save, \
+                 patch.object(tb, "_prepare_scanner_daily_cache", return_value=["AAA"]), \
+                 patch.object(tb, "start_roic_fundamentals_enrichment"):
+                result = await tb.import_dip_scores(FakeRequest(), "dip.xlsx")
+                save.assert_called_once()
+            self.assertEqual(result["count"], 3)
+            self.assertEqual(result["daily_cache_cold"], ["AAA"])
+
+        asyncio.run(import_on_event_loop())
+
+    def test_sector_file_is_parsed_once_then_reloaded_on_mtime_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "_ticker_sectors.json"
+            now = datetime.now(timezone.utc).isoformat()
+            entries = {f"T{i}": {"etf": "XLK", "industry": "Technology",
+                                  "exchange": "NASDAQ", "fetched_at": now} for i in range(60)}
+            tb._atomic_write_json(path, entries)
+            original_read = Path.read_text
+            reads = []
+
+            def count_reads(target, *args, **kwargs):
+                if target == path:
+                    reads.append(target)
+                return original_read(target, *args, **kwargs)
+
+            with patch.object(tb, "SECTOR_CACHE_FILE", path), \
+                 patch.object(Path, "read_text", count_reads), \
+                 patch.object(tb.requests, "get") as get:
+                for sym in entries:
+                    self.assertEqual(tb._ticker_sector_etf(sym), ("XLK", "Technology"))
+                    self.assertEqual(tb._ticker_sector_etf_cached_only(sym), ("XLK", "Technology"))
+                self.assertEqual(tb.get_ticker_exchanges("T0", limit=0), {"exchanges": {"T0": "NASDAQ"}})
+                self.assertEqual(len(reads), 1)
+                stamp = path.stat().st_mtime_ns
+                entries["T0"].update(etf="XLV", industry="Pharma")
+                tb._atomic_write_json(path, entries)
+                tb.os.utime(path, ns=(stamp, stamp + 1_000_000_000))
+                self.assertEqual(tb._ticker_sector_etf_cached_only("T0"), ("XLV", "Pharma"))
+                self.assertEqual(len(reads), 2)
+                get.assert_not_called()
+                get.return_value.json.return_value = {"finnhubIndustry": "Technology", "exchange": "NASDAQ"}
+                with patch.dict("os.environ", {"FINNHUB_API_KEY": "test-key"}):
+                    self.assertEqual(tb._ticker_sector_etf("NEW"), ("XLK", "Technology"))
+                    self.assertEqual(tb._ticker_sector_etf_cached_only("NEW"), ("XLK", "Technology"))
+                get.assert_called_once()
+                self.assertEqual(len(reads), 2)
 
 
 class HistoryExportRegressionTests(unittest.TestCase):
@@ -3689,7 +3951,32 @@ class CorporateActionsRegressionTests(unittest.TestCase):
         self.assertEqual(len(payload["dividends"]), 1)
         self.assertTrue(cached["cached"])
         dividend_call.assert_called_once_with("AAPL")
-        split_call.assert_called_once_with("AAPL")
+        split_call.assert_called_once_with("AAPL", refresh=True)
+
+    def test_massive_splits_hits_ram_and_disk_and_expires_empty_results_earlier(self):
+        split = {"execution_date": "2025-01-15", "split_from": 1, "split_to": 2}
+        now = 1_800_000_000
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.dict("os.environ", {"MASSIVE_API_KEY": "test-key"}), \
+             patch.object(tb, "CACHE_DIR", Path(tmp)), \
+             patch.object(tb, "_cache_mem", {}), \
+             patch.object(tb.time, "time", side_effect=lambda: now), \
+             patch.object(tb.requests, "get", side_effect=lambda *a, **kw: self._Response({
+                 "results": [split] if kw["params"]["ticker"] == "AAPL" else []
+             })) as fetch:
+            self.assertEqual(tb._massive_splits("aapl"), [split])
+            self.assertEqual(tb._massive_splits("AAPL"), [split])
+            self.assertEqual(fetch.call_count, 1)
+            tb._cache_mem.clear()
+            self.assertEqual(tb._massive_splits("AAPL"), [split])
+            self.assertEqual(fetch.call_count, 1)
+            self.assertEqual(tb._massive_splits("NONE"), [])
+            self.assertEqual(tb._massive_splits("NONE"), [])
+            self.assertEqual(fetch.call_count, 2)
+            now += 3601
+            self.assertEqual(tb._massive_splits("NONE"), [])
+            self.assertEqual(tb._massive_splits("AAPL"), [split])
+            self.assertEqual(fetch.call_count, 3)
 
     def test_not_authorized_disables_both_endpoints_and_returns_error_payload(self):
         response = self._Response({"status": "NOT_AUTHORIZED"}, status_code=401)

@@ -469,7 +469,7 @@ const PC_LAST_TICKER_KEY = 'td_predictive_ticker';
 
 // Data-only prefetch (bez initCharts()/renderCharts() — chart séria neexistuje,
 // kým sa Analytika prvýkrát neotvorí). loadData() cache skontroluje sama.
-const pc_chartDataCache = new Map();
+const pc_chartDataCache = new TickerLruCache();
 let pc_chartDataCacheEpoch = 0;
 
 function pc_reloadConsensusSettings() {
@@ -2962,7 +2962,7 @@ async function pc_loadInsights(ticker) {
 }
 
 // Free valuation is deliberately lazy: it costs three Finnhub requests, then stays cached 24 h server-side.
-const pc_fairValueCache = new Map();
+const pc_fairValueCache = new TickerLruCache();
 let pc_fairValueTicker = null;
 
 function pc_prepareFairValueCard(ticker) {
@@ -3048,9 +3048,9 @@ async function pc_loadFairValue(refresh = false) {
 }
 
 // ── Fundamentálna kvalita (Finnhub) ─────────────────────────────────────
-const pc_fundAnalysisCache = new Map();
+const pc_fundAnalysisCache = new TickerLruCache();
 let pc_fundAnalysisTicker = null;
-const pc_corpActionsCache = new Map();
+const pc_corpActionsCache = new TickerLruCache();
 let pc_corpActionsTicker = null;
 
 function pc_isFundamentalTicker(sym) {
@@ -3372,7 +3372,7 @@ async function pc_ensureEarningsDate(ticker, refresh = false) {
     if (!card.querySelector('.earnings-unavailable')) return;   // medzitým prekreslené
   }
   const sym = String(ticker).toUpperCase();
-  let d = !refresh && _earningsDates && _earningsDates[sym];
+  let d = !refresh && (earningsDateOverrides.get(sym) || _earningsDates?.[sym]);
   if (!d) {
     // bulk kalendár symbol nemá (Finnhub free občas vynecháva veľké tituly)
     // → per-symbol endpoint (Finnhub ?symbol= → Yahoo → yfinance), cache 7 dní
@@ -3380,7 +3380,7 @@ async function pc_ensureEarningsDate(ticker, refresh = false) {
       const r = await fetch(`/api/earnings/${encodeURIComponent(sym)}${refresh ? '?refresh=1' : ''}`);
       if (r.ok) {
         const j = await r.json();
-        if (j.date) { d = j.date; if (_earningsDates) _earningsDates[sym] = d; }
+        if (j.date) { d = j.date; earningsDateOverrides.set(sym, d); }
       }
     } catch (e) {}
   }

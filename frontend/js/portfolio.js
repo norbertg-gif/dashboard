@@ -1745,20 +1745,13 @@ async function hydrateOrderRates(data, account) {
   } catch(e) {}
 }
 
-function updateOrderRowsWithLive(rows, sym, livePrice) {
-  let touched = false;
-  for (const order of (rows || [])) {
-    if ((order.symbol || '').toUpperCase() !== sym) continue;
-    order.currentRate = livePrice;
-    touched = true;
-  }
-  return touched;
-}
-
-function updatePortfolioOrderRowsDom(pid, state, sym) {
+function updatePortfolioOrderRowsDom(pid, state, symbols) {
+  const container = document.getElementById(`port-inner-${pid}`);
+  if (!container) return;
   const orders = state?.data?.orders || [];
   for (const o of orders) {
-    if ((o.symbol || '').toUpperCase() !== sym) continue;
+    const sym = (o.symbol || '').toUpperCase();
+    if (!symbols.has(sym)) continue;
     const cur = Number(o.currentRate);
     const rate = Number(o.rate);
     const dist = Number.isFinite(cur) && cur > 0 && Number.isFinite(rate) && rate > 0
@@ -1766,10 +1759,10 @@ function updatePortfolioOrderRowsDom(pid, state, sym) {
       : null;
     // orderId v selektore — bez neho by 2+ objednávky na ten istý ticker
     // prepisovali navzájom svoje bunky poslednou iterovanou hodnotou.
-    document.querySelectorAll(`[data-port-order-current="${pid}-${sym}-${o.orderId}"]`).forEach(el => {
+    container.querySelectorAll(`[data-port-order-current="${pid}-${sym}-${o.orderId}"]`).forEach(el => {
       el.textContent = Number.isFinite(cur) && cur > 0 ? cur.toFixed(4) : '—';
     });
-    document.querySelectorAll(`[data-port-order-distance="${pid}-${sym}-${o.orderId}"]`).forEach(el => {
+    container.querySelectorAll(`[data-port-order-distance="${pid}-${sym}-${o.orderId}"]`).forEach(el => {
       if (dist == null) {
         el.textContent = '—';
         el.className = 'r';
@@ -2191,52 +2184,29 @@ async function loadHeaderPortfolioAccounts() {
 }
 
 // skipTotals: dávkový flush tickov prepočíta SPOLU riadok raz za dávku sám.
-function updatePortfolioTickerRowsDom(pid, state, sym, skipTotals = false, filteredRows = null) {
-  if (state.view !== 'ticker') {
-    for (const pos of (state.data?.positions || [])) {
-      if (pos.symbol !== sym) continue;
-      const rowKey = `${pid}-${pos.positionId || sym}`;
-      const livePnl = Number(pos._livePnl ?? pos.pnl ?? 0);
-      const livePct = Number(pos.amount ? livePnl / pos.amount * 100 : pos.pnlPct ?? 0);
-      const values = {
-        currentRate: [pos.currentRate, 'price'],
-        dailyPnl: [pos._liveDailyPnl ?? pos.dailyPnl, 'pnl'],
-        weeklyPct: [portWeeklyPct(pos), 'pct'],
-        pnl: [livePnl, 'pnl'],
-        pnlPct: [livePct, 'pct'],
-      };
-      for (const [key, [value, format]] of Object.entries(values)) {
-        document.querySelectorAll(`[data-port-cell="${rowKey}-${key}"]`).forEach(el => {
-          el.innerHTML = fmtPortVal(value, format);
-        });
-      }
-    }
-    if (!skipTotals) updatePortfolioTotalsDom(pid, state);
-    return;
-  }
-  const rows = filteredRows || getFilteredPositions(state);
+function updatePortfolioTickerRowsDom(pid, state, symbols, filteredRows) {
+  const container = document.getElementById(`port-inner-${pid}`);
+  if (!container) return;
+  const byTicker = state.view === 'ticker';
+  const rows = byTicker ? filteredRows : (state.data?.positions || []);
   for (const row of rows) {
-    if (row.symbol !== sym) continue;
+    if (!symbols.has(row.symbol)) continue;
+    const rowKey = `${pid}-${byTicker ? row.symbol : (row.positionId || row.symbol)}`;
     const livePnl = Number(row._livePnl ?? row.pnl ?? 0);
-    const livePct = Number(row._livePnlPct ?? (row.amount ? livePnl / row.amount * 100 : row.pnlPct ?? 0));
-    document.querySelectorAll(`[data-port-cell="${pid}-${sym}-currentRate"]`).forEach(el => {
-      el.innerHTML = fmtPortVal(row.currentRate, 'price');
-    });
-    document.querySelectorAll(`[data-port-cell="${pid}-${sym}-pnl"]`).forEach(el => {
-      el.innerHTML = fmtPortVal(livePnl, 'pnl');
-    });
-    document.querySelectorAll(`[data-port-cell="${pid}-${sym}-pnlPct"]`).forEach(el => {
-      el.innerHTML = fmtPortVal(livePct, 'pct');
-    });
-    document.querySelectorAll(`[data-port-cell="${pid}-${sym}-dailyPnl"]`).forEach(el => {
-      el.innerHTML = fmtPortVal(row.dailyPnl, 'pnl');
-    });
-    document.querySelectorAll(`[data-port-cell="${pid}-${sym}-weeklyPct"]`).forEach(el => {
-      el.innerHTML = fmtPortVal(portWeeklyPct(row), 'pct');
-    });
-    break;
+    const pct = row.amount ? livePnl / row.amount * 100 : (row.pnlPct ?? 0);
+    const values = {
+      currentRate: [row.currentRate, 'price'],
+      dailyPnl: [byTicker ? row.dailyPnl : (row._liveDailyPnl ?? row.dailyPnl), 'pnl'],
+      weeklyPct: [portWeeklyPct(row), 'pct'],
+      pnl: [livePnl, 'pnl'],
+      pnlPct: [Number(byTicker ? (row._livePnlPct ?? pct) : pct), 'pct'],
+    };
+    for (const [key, [value, format]] of Object.entries(values)) {
+      container.querySelectorAll(`[data-port-cell="${rowKey}-${key}"]`).forEach(el => {
+        el.innerHTML = fmtPortVal(value, format);
+      });
+    }
   }
-  if (!skipTotals) updatePortfolioTotalsDom(pid, state);
 }
 
 // SPOLU riadok: rovnaké live hodnoty ako bunky riadkov — počítané z toho
@@ -2280,45 +2250,47 @@ function reorderPortRowsIfSorted(pid, state, filteredRows = null) {
     rowMap.set(key, tr);
   }
 
-  const sortedKeys = sortedRows.map(r => String(r.positionId || r.symbol || ''));
-  let orderChanged = false;
-  for (let i = 0; i < currentRows.length; i++) {
-    if (currentRows[i].getAttribute('data-port-row') !== `${prefix}${sortedKeys[i]}`) { orderChanged = true; break; }
-  }
-  if (!orderChanged) return;
+  const sortedNodes = sortedRows.map(r => rowMap.get(String(r.positionId || r.symbol || '')));
+  if (sortedNodes.some(row => !row) || new Set(sortedNodes).size !== currentRows.length) return;
+  const changedRows = currentRows.filter((row, i) => row !== sortedNodes[i]);
+  if (!changedRows.length) return;
 
   // Prerušenie: ak ešte beží predchádzajúca animácia, zruš ju čisto pred štartom novej.
   if (tbody._flipCleanup) { tbody._flipCleanup(); tbody._flipCleanup = null; }
 
-  // FIRST
+  // Large reorders skip FLIP to avoid forcing layout for the whole table.
   const firstRects = new Map();
-  for (const tr of currentRows) firstRects.set(tr, tr.getBoundingClientRect());
-
-  // LAST — appendChild presúva existujúce uzly, nevytvára nové (žiadny re-render)
-  for (const key of sortedKeys) {
-    const tr = rowMap.get(key);
-    if (tr) tbody.appendChild(tr);
+  if (changedRows.length <= 30) {
+    for (const tr of changedRows) firstRects.set(tr, tr.getBoundingClientRect().top);
   }
 
-  // INVERT
-  for (const tr of currentRows) {
-    const first = firstRects.get(tr);
-    const last = tr.getBoundingClientRect();
-    const dy = first.top - last.top;
+  let next = null;
+  for (let i = sortedNodes.length - 1; i >= 0; i--) {
+    const tr = sortedNodes[i];
+    if (tr !== currentRows[i] && tr.nextElementSibling !== next) tbody.insertBefore(tr, next);
+    next = tr;
+  }
+
+  const animated = [];
+  const deltas = [...firstRects].map(([tr, top]) => [tr, top - tr.getBoundingClientRect().top]);
+  for (const [tr, dy] of deltas) {
     if (Math.abs(dy) < 0.5) continue;
+    animated.push(tr);
     tr.style.transition = 'none';
     tr.style.transform = `translateY(${dy}px)`;
   }
+  if (!animated.length) return;
   void tbody.offsetHeight; // force reflow, aby sa invert aplikoval pred play
 
   // PLAY
-  for (const tr of currentRows) {
+  for (const tr of animated) {
     tr.style.transition = 'transform .25s ease';
     tr.style.transform = '';
   }
 
   const cleanup = () => {
-    for (const tr of currentRows) { tr.style.transition = ''; tr.style.transform = ''; }
+    for (const tr of animated) { tr.style.transition = ''; tr.style.transform = ''; }
+    tbody._flipCleanup = null;
     tbody.removeEventListener('transitionend', onEnd);
     clearTimeout(fallbackTimer);
   };
@@ -2385,7 +2357,7 @@ function groupPortRowsByTicker(rows) {
   return groups;
 }
 
-function getFilteredPositions(s) {
+function getFilteredPositions(s, aggIndex = null) {
   if (!s.data?.positions) return [];
   let rows = s.data.positions;
   // Filter podľa typu — Other/null zaraď do Stocks
@@ -2447,7 +2419,7 @@ function getFilteredPositions(s) {
     ? Object.fromEntries(rows.map(row => [normalizePortSymbol(row.symbol), row]))
     : groupPortRowsByTicker(rows);
   const attentionBySymbol = {};
-  const aggIndex = portfolioLiveAggregateIndex();
+  aggIndex ??= portfolioLiveAggregateIndex();
   for (const group of Object.values(attentionGroups)) {
     const reasons = portfolioAttentionReasonsForRow(group, aggIndex);
     if (reasons.length) attentionBySymbol[normalizePortSymbol(group.symbol)] = reasons;

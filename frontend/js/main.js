@@ -424,6 +424,10 @@ window.setSignalSegmentHorizon = setSignalSegmentHorizon;
 window.pc_closeDropdown = pc_closeDropdown;
 window.pc_renderDropdown = pc_renderDropdown;
 window.pc_renderSidebar = pc_renderSidebar;
+document.addEventListener('visibilitychange', () => {
+  syncMarketBreadthRetry();
+  if (!document.hidden) refreshVisibleLiveCharts();
+});
 window.pc_selectTicker = pc_selectTicker;
 window.loadData = loadData;
 window.toggleBacktest = toggleBacktest;

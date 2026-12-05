@@ -405,7 +405,7 @@ async function fetchWatchlistPrice(symbol) {
         wsSubscribe(ohlcv.instrumentId);
       }
       const weeklyPct = data.length >= 6 ? (last.close - data[data.length-6].close) / data[data.length-6].close * 100 : null;
-      saveWatchlist(); renderSidebar();
+      saveWatchlist(); scheduleSidebarRender();
       checkAlerts(symbol, last.close, chg, weeklyPct);
     }
     // Skús načítať názov ak ho nemáme
@@ -415,7 +415,7 @@ async function fetchWatchlistPrice(symbol) {
         if (si.ok) {
           const res = await si.json();
           const found = res.find(r => r.symbol === symbol);
-          if (found && found.name) { item.name = found.name; saveWatchlist(); renderSidebar(); }
+          if (found && found.name) { item.name = found.name; saveWatchlist(); scheduleSidebarRender(); }
         }
       } catch(e) {}
     }
@@ -534,7 +534,21 @@ async function fetchSpark(symbol) {
   }
 }
 
+let sidebarRenderFrame = null;
+
+function scheduleSidebarRender() {
+  if (sidebarRenderFrame !== null) return;
+  sidebarRenderFrame = requestAnimationFrame(() => {
+    sidebarRenderFrame = null;
+    renderSidebar();
+  });
+}
+
 function renderSidebar() {
+  if (sidebarRenderFrame !== null) {
+    cancelAnimationFrame(sidebarRenderFrame);
+    sidebarRenderFrame = null;
+  }
   const list = document.getElementById('sb-list');
   const activeSym = activePanelId ? getActivePanelSymbol() : null;
   const panelSyms = new Set([...document.querySelectorAll('.panel')].map(p => p.querySelector('.p-sym')?.value?.trim()?.toUpperCase()).filter(Boolean));

@@ -655,23 +655,14 @@ function loadLayout() {
 
 let _chartHoldingsPromise = null;
 
-function isTickerInPortfolio(symbol) {
-  const sym = String(symbol || '').trim().toUpperCase();
-  if (!sym) return false;
-  if (typeof getPortfolioLiveAggregateForSymbol === 'function' && getPortfolioLiveAggregateForSymbol(sym)) return true;
-  return !!(_holdings && _holdings[sym]);
-}
-
-function applyChartPortfolioFlag(id) {
+function applyChartPortfolioFlag(id, live) {
   const panel = document.getElementById(id);
   if (!panel || panel.id.startsWith('port-panel-')) return;
   const sym = panel.querySelector('.p-sym')?.value?.trim()?.toUpperCase();
-  const live = typeof getPortfolioLiveAggregateForSymbol === 'function'
-    ? getPortfolioLiveAggregateForSymbol(sym)
-    : null;
-  const held = !!live || isTickerInPortfolio(sym);
+  if (live === undefined) live = getPortfolioLiveAggregateForSymbol(sym);
+  const h = live || _holdings?.[sym];
+  const held = !!h;
   panel.classList.toggle('portfolio-held', held);
-  const h = live || (held ? _holdings[sym] : null);
   const pnl = Number(h?.pnl);
   const pct = Number(h?.pct ?? h?.pnl_pct);
   panel.classList.toggle('profit', held && Number.isFinite(pnl) && pnl >= 0);
@@ -813,10 +804,7 @@ function closeChartDock() {
   localStorage.setItem('td_dock_open', '0');
 }
 
-function getPanelChangeForSymbol(sym, r, candlePct) {
-  const live = typeof getPortfolioLiveAggregateForSymbol === 'function'
-    ? getPortfolioLiveAggregateForSymbol(sym)
-    : null;
+function getPanelChangeForSymbol(sym, r, candlePct, live = getPortfolioLiveAggregateForSymbol(sym)) {
   const liveDaily = Number(live?.dailyChangePct);
   if (Number.isFinite(liveDaily)) {
     return { pct: liveDaily, title: 'Denny pohyb z eToro/live portfolia' };
@@ -839,10 +827,7 @@ function openPanelInAnalytika(id) {
   if (sym && typeof openScannerTicker === 'function') openScannerTicker(sym);
 }
 
-function renderChartPositionBadge(sym) {
-  const live = typeof getPortfolioLiveAggregateForSymbol === 'function'
-    ? getPortfolioLiveAggregateForSymbol(sym)
-    : null;
+function renderChartPositionBadge(sym, live = getPortfolioLiveAggregateForSymbol(sym)) {
   if (!live?.count) return '';
   const pnl = Number(live.pnl || 0);
   const amount = Number(live.amount || 0);
@@ -869,17 +854,18 @@ function renderChartOrderBadge(sym) {
            title="Čakajúca objednávka na tento ticker (cieľová cena)">${label}: ${text}</span>`;
 }
 
-function updateChartLiveBadges(id) {
+function updateChartLiveBadges(id, aggregateIndex) {
   const panel = document.getElementById(id);
   const r = registry[id];
   if (!panel || !r) return;
   const sym = panel.querySelector('.p-sym')?.value?.trim()?.toUpperCase();
   if (!sym) return;
+  const live = getPortfolioLiveAggregateForSymbol(sym, aggregateIndex);
 
   const last = r._chartData?.[r._chartData.length - 1];
   const prev = r._chartData?.length > 1 ? r._chartData[r._chartData.length - 2] : null;
   const candlePct = last && prev ? (Number(last.close) - Number(prev.close)) / Number(prev.close) * 100 : 0;
-  const change = getPanelChangeForSymbol(sym, r, candlePct);
+  const change = getPanelChangeForSymbol(sym, r, candlePct, live);
   const chgEl = panel.querySelector('.p-chg');
   if (chgEl) {
     chgEl.classList.toggle('up', change.pct >= 0);
@@ -889,7 +875,7 @@ function updateChartLiveBadges(id) {
   }
 
   const oldBadge = panel.querySelector('.p-pos-badge');
-  const html = renderChartPositionBadge(sym);
+  const html = renderChartPositionBadge(sym, live);
   if (oldBadge && html) {
     oldBadge.outerHTML = html;
   } else if (!oldBadge && html) {
@@ -910,7 +896,7 @@ function updateChartLiveBadges(id) {
     oldOrderBadge.remove();
   }
   refreshEntryLineTitles(r);
-  applyChartPortfolioFlag(id);
+  applyChartPortfolioFlag(id, live);
 }
 // ── PANEL TICKER SEARCH DROPDOWN ──────────────────────────────────────────────
 let ddTarget = null, ddTimer = null, ddResults = [], ddActive = -1;
@@ -3091,7 +3077,7 @@ async function loadChart(id, opts = {}) {
 
     // Aktualizuj sidebar cenu ak máme čerstvé dáta
     const wItem = watchlist.find(w => w.symbol === sym);
-    if (wItem) { wItem.price = last.close; wItem.chg = pct; saveWatchlist(); renderSidebar(); }
+    if (wItem) { wItem.price = last.close; wItem.chg = pct; saveWatchlist(); }
 
     if (!opts.skipEtoro) {
       applyEtoroMarkers(id, sym, r, data, { priceScale: !r.indicators.ha })
@@ -3134,7 +3120,7 @@ async function loadChart(id, opts = {}) {
   }
 
   saveLayout();
-  renderSidebar();
+  scheduleSidebarRender();
 }
 
 function removePortPanel(pid) {
@@ -3173,10 +3159,12 @@ function toggleMaximizePanel(id) {
     btn.textContent = isMax ? '⤡' : '⛶';
     btn.title = isMax ? 'Zrušiť maximalizáciu' : 'Maximalizovať';
   });
+  refreshVisibleLiveCharts();
 }
 
 function removePanel(id) {
-  if (maximizedPanelId === id) {
+  const wasMaximized = maximizedPanelId === id;
+  if (wasMaximized) {
     document.getElementById('grid')?.classList.remove('has-maximized');
     maximizedPanelId = null;
   }
@@ -3200,8 +3188,9 @@ function removePanel(id) {
     scheduleWsReconciliation();
   }
   document.getElementById(id)?.remove();
+  if (wasMaximized) refreshVisibleLiveCharts();
   if (activePanelId === id) setActivePanel(null);
-  saveLayout(); renderSidebar();
+  saveLayout(); scheduleSidebarRender();
 }
 
 function clearAllPanels() {

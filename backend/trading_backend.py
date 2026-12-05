@@ -4002,8 +4002,26 @@ def _massive_dividends(ticker: str) -> list:
     return _massive_corp_actions_raw(ticker, "dividends").get("results") or []
 
 
-def _massive_splits(ticker: str) -> list:
-    return _massive_corp_actions_raw(ticker, "splits").get("results") or []
+_MASSIVE_SPLIT_REFRESH_LOCKS = tuple(threading.Lock() for _ in range(32))
+
+
+def _massive_splits(ticker: str, *, refresh: bool = False) -> list:
+    ticker = ticker.strip().upper()
+    if _massive_splits_disabled or not os.getenv("MASSIVE_API_KEY", "").strip():
+        return _massive_corp_actions_raw(ticker, "splits").get("results") or []
+    key = hashlib.sha256(ticker.encode("utf-8")).hexdigest()
+    path = CACHE_DIR / "massive_splits" / key
+    lock = _MASSIVE_SPLIT_REFRESH_LOCKS[int(key[:2], 16) % len(_MASSIVE_SPLIT_REFRESH_LOCKS)]
+    with lock:
+        cached = None if refresh else cache_read(path)
+        if isinstance(cached, dict) and isinstance(cached.get("results"), list):
+            ttl = 86400 if cached["results"] else 3600
+            fetched_at = cached.get("fetched_at")
+            if isinstance(fetched_at, (int, float)) and 0 <= time.time() - fetched_at < ttl:
+                return cached["results"]
+        results = _massive_corp_actions_raw(ticker, "splits").get("results") or []
+        cache_write(path, {"fetched_at": time.time(), "results": results})
+        return results
 
 
 def _corp_action_text(value):
@@ -4090,7 +4108,7 @@ def get_ticker_corporate_actions(symbol: str, refresh: int = Query(0)):
     results, reasons = {}, []
     for action, fetcher in (("dividends", _massive_dividends), ("splits", _massive_splits)):
         try:
-            results[action] = fetcher(sym)
+            results[action] = fetcher(sym, refresh=True) if action == "splits" and refresh else fetcher(sym)
         except Exception as exc:
             reason = _scrub_token(str(exc))
             reasons.append(reason)
@@ -9714,9 +9732,15 @@ def parse_dip_ranking_xlsx(raw: bytes, filename: str | None = None) -> dict:
 
 @app.post("/api/scanner/dip/import")
 async def import_dip_scores(request: Request, filename: str | None = Query(None)):
+    from fastapi.concurrency import run_in_threadpool
+
     raw = await request.body()
     if not raw:
         raise HTTPException(400, "Chyba importny subor")
+    return await run_in_threadpool(_import_dip_scores, raw, filename)
+
+
+def _import_dip_scores(raw: bytes, filename: str | None) -> dict:
     scores = parse_dip_ranking_xlsx(raw, filename=filename)
     save_dip_scores(scores)
     daily_cache_cold = _prepare_scanner_daily_cache(scores)
@@ -15011,7 +15035,25 @@ _FINNHUB_INDUSTRY_TO_ETF = [
 ]
 SECTOR_CACHE_FILE = DATA_ROOT / "_ticker_sectors.json"
 _sector_cache_lock = threading.Lock()
+_sector_cache_stamp = None
+_sector_cache_data = {}
 _SECTOR_TTL_DAYS = 90
+
+
+def _read_sector_cache_locked() -> dict:
+    global _sector_cache_stamp, _sector_cache_data
+    try:
+        stamp = SECTOR_CACHE_FILE, SECTOR_CACHE_FILE.stat().st_mtime_ns
+    except OSError:
+        stamp = SECTOR_CACHE_FILE, None
+    if stamp != _sector_cache_stamp:
+        try:
+            data = json.loads(SECTOR_CACHE_FILE.read_text(encoding="utf-8")) if stamp[1] is not None else {}
+        except (OSError, ValueError):
+            data = {}
+        _sector_cache_data = data if isinstance(data, dict) else {}
+        _sector_cache_stamp = stamp
+    return _sector_cache_data
 
 
 def _industry_to_etf(industry: str) -> str | None:
@@ -15068,13 +15110,7 @@ def _ticker_sector_etf_cached_only(sym: str) -> tuple[str | None, str | None]:
     otvorení namiesto toho, aby prvý request čakal na desiatky volaní."""
     sym = sym.upper()
     with _sector_cache_lock:
-        if not SECTOR_CACHE_FILE.exists():
-            return None, None
-        try:
-            cache = json.loads(SECTOR_CACHE_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            return None, None
-    hit = cache.get(sym)
+        hit = _read_sector_cache_locked().get(sym)
     if not hit:
         return None, None
     try:
@@ -15090,15 +15126,10 @@ def _ticker_sector_etf_cached_only(sym: str) -> tuple[str | None, str | None]:
 def _finnhub_profile_cached(sym: str) -> tuple[str | None, str | None, str | None]:
     """Spoločný resolver na Finnhub profile2 — vracia (etf, industry, exchange_raw).
     Jedno volanie pokrýva sektorové mapovanie aj burzu pre Google odkaz."""
+    global _sector_cache_stamp, _sector_cache_data
     sym = sym.upper()
     with _sector_cache_lock:
-        cache = {}
-        if SECTOR_CACHE_FILE.exists():
-            try:
-                cache = json.loads(SECTOR_CACHE_FILE.read_text(encoding="utf-8"))
-            except Exception:
-                cache = {}
-        hit = cache.get(sym)
+        hit = _read_sector_cache_locked().get(sym)
         if hit:
             try:
                 age = (datetime.now(timezone.utc)
@@ -15120,17 +15151,14 @@ def _finnhub_profile_cached(sym: str) -> tuple[str | None, str | None, str | Non
         exchange = prof.get("exchange") or ""
         etf = _industry_to_etf(industry)
         with _sector_cache_lock:
-            cache = {}
-            if SECTOR_CACHE_FILE.exists():
-                try:
-                    cache = json.loads(SECTOR_CACHE_FILE.read_text(encoding="utf-8"))
-                except Exception:
-                    cache = {}
+            cache = _read_sector_cache_locked().copy()
             cache[sym] = {"etf": etf, "industry": industry, "exchange": exchange,
                           "fetched_at": datetime.now(timezone.utc).isoformat()}
             try:
-                SECTOR_CACHE_FILE.write_text(json.dumps(cache), encoding="utf-8")
-            except Exception:
+                _atomic_write_json(SECTOR_CACHE_FILE, cache)
+                _sector_cache_stamp = SECTOR_CACHE_FILE, SECTOR_CACHE_FILE.stat().st_mtime_ns
+                _sector_cache_data = cache
+            except OSError:
                 pass
         return etf, industry, exchange
     except Exception as e:
@@ -15148,12 +15176,7 @@ def get_ticker_exchanges(tickers: str = Query(""), limit: int = Query(60)):
     budget = max(0, limit)
     # Najprv lacné cache hity bez fetchu
     with _sector_cache_lock:
-        cache = {}
-        if SECTOR_CACHE_FILE.exists():
-            try:
-                cache = json.loads(SECTOR_CACHE_FILE.read_text(encoding="utf-8"))
-            except Exception:
-                cache = {}
+        cache = _read_sector_cache_locked()
     misses = []
     for sym in syms:
         hit = cache.get(sym)

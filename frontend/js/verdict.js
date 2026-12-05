@@ -5,7 +5,7 @@
 
 const VERDICT_TICKER_KEY = 'td_verdict_ticker';
 const VERDICT_CACHE_TTL_MS = 10 * 60 * 1000;
-const verdictCache = new Map();
+const verdictCache = new TickerLruCache();
 let verdictLastData = null;
 let verdictLastTicker = '';
 let verdictLoadSeq = 0;

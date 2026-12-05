@@ -134,7 +134,11 @@ function resetScannerAuxOrder() {
   applyScannerAuxLayout();
 }
 
+let scannerAuxResizeObserver = null;
+
 function setupScannerAuxDragAndDrop(grid) {
+  scannerAuxResizeObserver?.disconnect();
+  scannerAuxResizeObserver = null;
   if (!grid) return;
   grid.addEventListener('dragstart', event => {
     const grip = event.target.closest('.scanner-aux-grip');
@@ -181,14 +185,14 @@ function setupScannerAuxDragAndDrop(grid) {
     clearScannerAuxDropIndicator(grid);
     scannerAuxDragState = null;
   });
-  const resizeObserver = new ResizeObserver(() => {
+  scannerAuxResizeObserver = new ResizeObserver(() => {
     const columnCount = getScannerAuxColumnCount(grid);
     if (grid._scannerAuxColumnCount === columnCount) return;
     grid._scannerAuxColumnCount = columnCount;
     applyScannerAuxLayout(grid);
   });
   grid._scannerAuxColumnCount = getScannerAuxColumnCount(grid);
-  resizeObserver.observe(grid);
+  scannerAuxResizeObserver.observe(grid);
   // Poistka k ResizeObserveru. Ten je viazaný na rendering lifecycle, takže sa
   // v niektorých situáciách (napr. keď panel prehliadača nekompozituje frames)
   // nemusí doručiť — presne to bolo vidno pri overovaní tejto funkcie, kde sa
@@ -414,23 +418,23 @@ const SCANNER_CLIENT_CACHE_MS = {
   scannerResults: 24 * 60 * 60 * 1000,
   opportunities: 24 * 60 * 60 * 1000,
 };
-const scannerClientCache = {};
+const scannerClientCache = new TickerLruCache();
 let pc_oppLoading = false;
 
 async function scannerCachedJson(key, url, ttlMs, force = false, signal) {
-  const hit = scannerClientCache[key];
+  const hit = scannerClientCache.get(key);
   if (!force && hit && Date.now() - hit.ts < ttlMs) return hit.data;
   const response = await fetch(url, {signal});
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const data = await response.json();
-  scannerClientCache[key] = { ts: Date.now(), data };
+  scannerClientCache.set(key, { ts: Date.now(), data });
   return data;
 }
 
 function clearScannerClientCache(prefix = '') {
-  Object.keys(scannerClientCache).forEach(key => {
-    if (!prefix || key.startsWith(prefix)) delete scannerClientCache[key];
-  });
+  for (const key of scannerClientCache.keys()) {
+    if (!prefix || key.startsWith(prefix)) scannerClientCache.delete(key);
+  }
 }
 
 async function downloadAssistantExport() {
@@ -1591,6 +1595,7 @@ function renderScannerErrorDetails(cache) {
 }
 
 let _earningsDates = null;     // {TICKER: 'YYYY-MM-DD'}
+const earningsDateOverrides = new TickerLruCache();
 let _apeMentions = {};         // {TICKER: {mentions, rank, rank_24h_ago, mentions_24h_ago}}
 let _scannerMetaLoading = false;
 
@@ -1610,18 +1615,45 @@ async function ensureScannerMetaLoaded(tickers) {
 
 // ── Market context bar — Trh: QQQ/SPY trend · Breadth · VIX · Sektory ────────
 let _marketCtx = null, _marketCtxAt = 0;
+let _marketCtxPending = null, _marketBreadthTimer = null;
+
+function syncMarketBreadthRetry() {
+  const needsRetry = activeMainTab === 'scanner' && !document.hidden &&
+    _marketCtx && _marketCtx.breadth?.above_ema50_pct == null;
+  if (!needsRetry) {
+    clearTimeout(_marketBreadthTimer);
+    _marketBreadthTimer = null;
+  } else if (_marketBreadthTimer === null) {
+    _marketBreadthTimer = setTimeout(() => {
+      _marketBreadthTimer = null;
+      if (activeMainTab === 'scanner' && !document.hidden) loadMarketContext(true);
+    }, 60000);
+  }
+}
+
 async function loadMarketContext(force = false) {
-  if (!force && _marketCtx && Date.now() - _marketCtxAt < 30 * 60 * 1000) { renderMarketContext(); return; }
+  if (_marketCtxPending) return _marketCtxPending;
+  if (!force && _marketCtx && Date.now() - _marketCtxAt < 30 * 60 * 1000) {
+    renderMarketContext();
+    syncMarketBreadthRetry();
+    return;
+  }
+  _marketCtxPending = fetchMarketContext();
+  try {
+    await _marketCtxPending;
+  } finally {
+    _marketCtxPending = null;
+    syncMarketBreadthRetry();
+  }
+}
+
+async function fetchMarketContext() {
   try {
     const r = await fetch('/api/market/context');
     if (!r.ok) return;
     _marketCtx = await r.json();
     _marketCtxAt = Date.now();
     renderMarketContext();
-    // breadth sa počíta na pozadí — skús ho dotiahnuť o chvíľu
-    if (_marketCtx && (!_marketCtx.breadth || _marketCtx.breadth.above_ema50_pct == null)) {
-      setTimeout(() => loadMarketContext(true), 60000);
-    }
   } catch (e) { /* non-critical */ }
 }
 
@@ -1757,7 +1789,7 @@ function applyScannerBadges() {
   }
   const now = new Date();
   document.querySelectorAll('[data-earn]').forEach(el => {
-    const d = _earningsDates?.[el.dataset.earn];
+    const d = earningsDateOverrides.get(el.dataset.earn) || _earningsDates?.[el.dataset.earn];
     if (!d) {
       el.innerHTML = '<span class="earn-info unavailable" title="Termín earnings zatiaľ nie je dostupný">E: n/a</span>';
       return;
