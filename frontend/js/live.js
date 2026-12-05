@@ -234,7 +234,56 @@ function updateLiveCandle(current, livePrice, tickMs, interval) {
     low: Math.min(Number(current.low) || livePrice, livePrice), close: livePrice } };
 }
 
+// WS posiela desiatky tickov za sekundu. Spracovanie každého zvlášť
+// (prepočet súhrnu, SPOLU riadku a triedenia Portfólia + hlavička) stálo
+// ~75 ms na tick — v staršej karte to zahltilo hlavné vlákno (53 s zo 60)
+// a natívne <select> sa otvárali aj 10 s (2026-12-05). Ticky sa preto zbierajú
+// a spracúvajú dávkovo; súhrnné prepočty bežia raz za dávku, nie raz za tick.
+const LIVE_FLUSH_MS = 250;
+const _livePending = new Set();
+let _liveFlushTimer = null;
+
 function onLivePriceUpdate(instrumentId) {
+  _livePending.add(instrumentId);
+  if (!_liveFlushTimer) _liveFlushTimer = setTimeout(flushLivePriceUpdates, LIVE_FLUSH_MS);
+}
+
+function flushLivePriceUpdates() {
+  _liveFlushTimer = null;
+  const ids = [..._livePending];
+  _livePending.clear();
+  const syms = new Set();
+  for (const iid of ids) {
+    const sym = applyLivePriceUpdate(iid);
+    if (sym) syms.add(sym);
+  }
+  if (!syms.size && !ids.length) return;
+  if (activeMainTab === 'rates') updateRatesCells();
+  if (!syms.size) return;
+  for (const [pid, state] of Object.entries(portState)) {
+    if (!state?.data) continue;
+    recalcPortfolioLiveSummary(state.data);
+    updatePortfolioSummaryDom(pid, state.data);
+    // Pohľad per ticker: zoskupené riadky raz za dávku, nie raz za symbol.
+    const rows = state.view === 'ticker' ? getFilteredPositions(state) : null;
+    for (const sym of syms) {
+      updatePortfolioTickerRowsDom(pid, state, sym, true, rows);
+      if (typeof updatePortfolioOrderRowsDom === 'function') updatePortfolioOrderRowsDom(pid, state, sym);
+    }
+    updatePortfolioTotalsDom(pid, state);
+    if (typeof reorderPortRowsIfSorted === 'function') reorderPortRowsIfSorted(pid, state);
+  }
+  for (const data of Object.values(portfolioAccountData)) {
+    if (!data || Object.values(portState).some(state => state?.data === data)) continue;
+    recalcPortfolioLiveSummary(data);
+  }
+  updateHeaderEquities();
+  if (typeof updateHomeKpiLive === 'function') updateHomeKpiLive();
+}
+
+// Aplikuje jeden tick na dáta, watchlist a grafy. Súhrnné prepočty Portfólia
+// robí volajúci (flushLivePriceUpdates) raz za dávku. Vracia symbol alebo null.
+function applyLivePriceUpdate(instrumentId) {
   const price = wsLivePrices[instrumentId];
   if (!price) return;
   const livePrice = [price.last, price.bid, price.ask]
@@ -261,36 +310,22 @@ function onLivePriceUpdate(instrumentId) {
     }
   }
 
-  // 2. Ceny tab
-  if (activeMainTab === 'rates') updateRatesCells();
-
+  // 2. Dáta pozícií (Ceny tab a súhrnné DOM prepočty robí flushLivePriceUpdates)
   if (sym) {
     updatePositionRowsWithLive(etoroPositions, sym, livePrice, price);
     for (const rows of Object.values(etoroPositionsAll || {})) {
       updatePositionRowsWithLive(rows, sym, livePrice, price);
     }
-  }
-
-  // 3. Portfólio tab — aktualizuj currentRate, pnl, pnlPct bunky
-  if (sym) {
-    for (const [pid, state] of Object.entries(portState)) {
+    for (const state of Object.values(portState)) {
       if (!state?.data) continue;
       updatePositionRowsWithLive(state.data.positions, sym, livePrice, price);
       if (typeof updateOrderRowsWithLive === 'function') updateOrderRowsWithLive(state.data.orders, sym, livePrice);
-      recalcPortfolioLiveSummary(state.data);
-      updatePortfolioSummaryDom(pid, state.data);
-      updatePortfolioTickerRowsDom(pid, state, sym);
-      if (typeof updatePortfolioOrderRowsDom === 'function') updatePortfolioOrderRowsDom(pid, state, sym);
-      if (typeof reorderPortRowsIfSorted === 'function') reorderPortRowsIfSorted(pid, state);
     }
     for (const data of Object.values(portfolioAccountData)) {
       if (!data || Object.values(portState).some(state => state?.data === data)) continue;
       updatePositionRowsWithLive(data.positions, sym, livePrice, price);
       if (typeof updateOrderRowsWithLive === 'function') updateOrderRowsWithLive(data.orders, sym, livePrice);
-      recalcPortfolioLiveSummary(data);
     }
-    updateHeaderEquities();
-    if (typeof updateHomeKpiLive === 'function') updateHomeKpiLive();
     applyPredictiveLivePrice(sym, livePrice);
   }
 
@@ -327,6 +362,7 @@ function onLivePriceUpdate(instrumentId) {
     }
     updateChartLiveBadges(pid);
   }
+  return sym || null;
 }
 
 // Pridaj ticker do WS subscribe pri pridaní do watchlistu

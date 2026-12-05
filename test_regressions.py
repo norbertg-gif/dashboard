@@ -782,7 +782,7 @@ for (const [interval, seconds] of Object.entries({'1m':60,'5m':300,'15m':900,'30
 const fs=require('fs'), vm=require('vm'), assert=require('node:assert/strict');
 const updates=[];
 class Clock extends Date { static now(){ return Date.parse('2026-09-05T12:00:00Z'); } }
-const c={Date:Clock,console,watchlist:[],activeMainTab:'charts',
+const c={Date:Clock,console,watchlist:[],activeMainTab:'charts',setTimeout:()=>1,
   symbolForInstrumentId:()=>null,instrumentIdCache:{AAPL:1},fmtPrice:String,updateChartLiveBadges:()=>{},
   registry:{p:{indicators:{ha:false},_chartData:[{time:'2026-09-04',open:100,high:110,low:90,close:100}],
     candleSeries:{update:x=>updates.push(x)}}},
@@ -791,7 +791,7 @@ vm.createContext(c);
 vm.runInContext(fs.readFileSync('frontend/js/live.js','utf8'),c);
 function tick(date,last) {
   c.quote={date,last};
-  vm.runInContext('wsLivePrices[1]=quote;onLivePriceUpdate(1)',c);
+  vm.runInContext('wsLivePrices[1]=quote;onLivePriceUpdate(1);flushLivePriceUpdates()',c);
 }
 tick('2026-09-04T20:00:00Z',120);
 tick('2026-09-04T20:00:01Z',105);
@@ -808,6 +808,35 @@ c.registry.p.indicators.ha=true;
 tick('2026-09-07T13:31:00Z',140);
 assert.equal(updates.length,3);
 assert.equal(vm.runInContext("updateLiveCandle({time:'2026-09-07'}, 1, Date.parse('2026-09-04'), '1d')",c),null);
+"""
+        subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+    def test_live_ticks_are_batched_and_portfolio_totals_run_once(self):
+        # 2026-12-05: každý WS tick prepočítaval celé Portfólio (~75 ms) a v staršej
+        # karte to zahltilo hlavné vlákno — <select> sa otváral aj 10 s.
+        script = """
+const fs=require('fs'), vm=require('vm'), assert=require('node:assert/strict');
+const calls={totals:0,rows:0,header:0,summary:0,filtered:0}; let timers=0;
+const c={Date,console,watchlist:[],activeMainTab:'portfolio',registry:{},instrumentIdCache:{},
+  setTimeout:()=>{timers++;return 1;},
+  symbolForInstrumentId:id=>({1:'AAPL',2:'MSFT'})[id],
+  etoroPositions:[],portfolioAccountData:{},
+  portState:{p1:{view:'ticker',data:{positions:[],orders:[]}}},
+  updatePositionRowsWithLive:()=>{},document:{getElementById:()=>null},
+  recalcPortfolioLiveSummary:()=>{},updatePortfolioSummaryDom:()=>calls.summary++,
+  updatePortfolioTickerRowsDom:(pid,s,sym,skip,rows)=>{assert.equal(skip,true);assert.ok(rows);calls.rows++;},
+  getFilteredPositions:()=>{calls.filtered++;return [];},
+  updatePortfolioTotalsDom:()=>calls.totals++,updateHeaderEquities:()=>calls.header++};
+vm.createContext(c);
+vm.runInContext(fs.readFileSync('frontend/js/live.js','utf8'),c);
+let t=0;
+for (let i=0;i<30;i++) for (const id of [1,2]) {
+  c.q={last:100+i,date:new Date(Date.UTC(2026,11,4,15,0,t++)).toISOString(),id};
+  vm.runInContext('wsLivePrices[q.id]=q;onLivePriceUpdate(q.id)',c);
+}
+assert.equal(timers,1);
+vm.runInContext('flushLivePriceUpdates()',c);
+assert.deepEqual(calls,{totals:1,rows:2,header:1,summary:1,filtered:1});
 """
         subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 

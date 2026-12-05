@@ -2173,7 +2173,8 @@ async function loadHeaderPortfolioAccounts() {
   updateHeaderEquities();
 }
 
-function updatePortfolioTickerRowsDom(pid, state, sym) {
+// skipTotals: dávkový flush tickov prepočíta SPOLU riadok raz za dávku sám.
+function updatePortfolioTickerRowsDom(pid, state, sym, skipTotals = false, filteredRows = null) {
   if (state.view !== 'ticker') {
     for (const pos of (state.data?.positions || [])) {
       if (pos.symbol !== sym) continue;
@@ -2193,10 +2194,10 @@ function updatePortfolioTickerRowsDom(pid, state, sym) {
         });
       }
     }
-    updatePortfolioTotalsDom(pid, state);
+    if (!skipTotals) updatePortfolioTotalsDom(pid, state);
     return;
   }
-  const rows = getFilteredPositions(state);
+  const rows = filteredRows || getFilteredPositions(state);
   for (const row of rows) {
     if (row.symbol !== sym) continue;
     const livePnl = Number(row._livePnl ?? row.pnl ?? 0);
@@ -2218,7 +2219,7 @@ function updatePortfolioTickerRowsDom(pid, state, sym) {
     });
     break;
   }
-  updatePortfolioTotalsDom(pid, state);
+  if (!skipTotals) updatePortfolioTotalsDom(pid, state);
 }
 
 // SPOLU riadok: rovnaké live hodnoty ako bunky riadkov — počítané z toho
