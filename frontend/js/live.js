@@ -268,14 +268,14 @@ function flushLivePriceUpdates() {
     recalcPortfolioLiveSummary(state.data);
     if (!portfolioVisible) continue;
     updatePortfolioSummaryDom(pid, state.data);
-    // Pohľad per ticker: zoskupené riadky raz za dávku, nie raz za symbol.
-    const rows = state.view === 'ticker' ? getFilteredPositions(state) : null;
+    // Filtrované/zoradené riadky raz za dávku — zdieľajú ich bunky, SPOLU aj triedenie.
+    const rows = getFilteredPositions(state);
     for (const sym of syms) {
       updatePortfolioTickerRowsDom(pid, state, sym, true, rows);
       if (typeof updatePortfolioOrderRowsDom === 'function') updatePortfolioOrderRowsDom(pid, state, sym);
     }
-    updatePortfolioTotalsDom(pid, state);
-    if (typeof reorderPortRowsIfSorted === 'function') reorderPortRowsIfSorted(pid, state);
+    updatePortfolioTotalsDom(pid, state, rows);
+    if (typeof reorderPortRowsIfSorted === 'function') reorderPortRowsIfSorted(pid, state, rows);
   }
   for (const data of Object.values(portfolioAccountData)) {
     if (!data || Object.values(portState).some(state => state?.data === data)) continue;

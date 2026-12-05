@@ -2224,11 +2224,11 @@ function updatePortfolioTickerRowsDom(pid, state, sym, skipTotals = false, filte
 
 // SPOLU riadok: rovnaké live hodnoty ako bunky riadkov — počítané z toho
 // istého zdroja (getFilteredPositions), takže sedí aj s filtrami/drilldownom.
-function updatePortfolioTotalsDom(pid, state) {
+function updatePortfolioTotalsDom(pid, state, filteredRows = null) {
   const pnlEl = document.querySelector(`[data-port-total="${pid}-pnl"]`);
   const pctEl = document.querySelector(`[data-port-total="${pid}-pnlPct"]`);
   if (!pnlEl && !pctEl) return;
-  const rows = getFilteredPositions(state);
+  const rows = filteredRows || getFilteredPositions(state);
   const invested = rows.reduce((s, r) => s + (r.amount || 0), 0);
   const pnl = rows.reduce((s, r) => s + Number(r._livePnl ?? r.pnl ?? 0), 0);
   const pct = invested ? pnl / invested * 100 : 0;
@@ -2241,7 +2241,7 @@ function updatePortfolioTotalsDom(pid, state) {
 // Živé triedenie: po každom price ticku (updatePortfolioTickerRowsDom už napatchol
 // bunky) fyzicky preusporiada <tr> podľa aktuálneho s.sortCol/sortDir bez full
 // re-renderu, s FLIP animáciou (First-Last-Invert-Play) namiesto skoku.
-function reorderPortRowsIfSorted(pid, state) {
+function reorderPortRowsIfSorted(pid, state, filteredRows = null) {
   // Panel môže mať aj orders/mirrors <table class="port-table"> bez data-port-row
   // riadkov — nájdi konkrétne ten tbody, čo obsahuje hlavné pozičné riadky.
   const container = document.getElementById(`port-inner-${pid}`);
@@ -2253,7 +2253,7 @@ function reorderPortRowsIfSorted(pid, state) {
   const currentRows = Array.from(tbody.querySelectorAll('tr[data-port-row]'));
   if (currentRows.length < 2) return;
 
-  const sortedRows = getFilteredPositions(state);
+  const sortedRows = filteredRows || getFilteredPositions(state);
   if (!sortedRows || sortedRows.length !== currentRows.length) return; // filter/data mismatch mid-tick — skip, next full render fixes it
 
   const prefix = `${pid}-`;
