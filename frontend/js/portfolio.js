@@ -1487,10 +1487,10 @@ function portfolioAttentionReasonClass(reason) {
   return 'neutral';
 }
 
-function portfolioAttentionDailyReason(row) {
+function portfolioAttentionDailyReason(row, aggIndex = null) {
   const daily = Number(row?._liveDailyPnl ?? row?.dailyPnl ?? 0);
   const live = typeof getPortfolioLiveAggregateForSymbol === 'function'
-    ? getPortfolioLiveAggregateForSymbol(row?.symbol)
+    ? getPortfolioLiveAggregateForSymbol(row?.symbol, aggIndex)
     : null;
   const currentRate = Number(live?.currentRate ?? row?.currentRate);
   const previousClose = Number(live?.previousClose ?? row?._previousClose ?? row?.previousClose);
@@ -1523,13 +1523,13 @@ function cleanPortfolioAttentionReasons(item) {
     }));
 }
 
-function portfolioAttentionReasonsForRow(row) {
+function portfolioAttentionReasonsForRow(row, aggIndex = null) {
   const sym = normalizePortSymbol(row?.symbol);
   const reasons = [];
   if (sym && portfolioAttentionItems[sym]) {
     reasons.push(...cleanPortfolioAttentionReasons(portfolioAttentionItems[sym]));
   }
-  const move = portfolioAttentionDailyReason(row);
+  const move = portfolioAttentionDailyReason(row, aggIndex);
   if (move) reasons.push(move);
   const seen = new Set();
   return reasons.filter(reason => {
@@ -2084,32 +2084,45 @@ function updateHeaderEquities() {
   }
 }
 
-function getPortfolioLiveAggregateForSymbol(symbol) {
-  const sym = normalizePortSymbol(symbol);
-  if (!sym) return null;
-
-  const rows = [];
+// Index symbol → [pozícia, účet] zo všetkých zdrojov naraz. Predtým sa pre KAŽDÝ
+// symbol kopíroval celý zoznam pozícií oboch účtov a až potom filtroval —
+// pri ~86 tituloch to bolo ~40 ms na každý prepočet Portfólia (2026-12-05).
+function portfolioLiveAggregateIndex() {
+  const index = new Map();
+  const add = (pos, acct) => {
+    const sym = normalizePortSymbol(pos?.symbol);
+    if (!sym) return;
+    let list = index.get(sym);
+    if (!list) index.set(sym, list = []);
+    list.push([pos, acct]);
+  };
   const seenData = new Set();
   for (const [pid, state] of Object.entries(portState || {})) {
     const data = state?.data;
     if (!data?.positions || seenData.has(data)) continue;
     seenData.add(data);
-    rows.push(...data.positions.map(pos => ({ ...pos, _aggAcct: String(state.account || pid || '') })));
+    for (const pos of data.positions) add(pos, String(state.account || pid || ''));
   }
   for (const [accountId, data] of Object.entries(portfolioAccountData || {})) {
     if (!data?.positions || seenData.has(data)) continue;
     seenData.add(data);
-    rows.push(...data.positions.map(pos => ({ ...pos, _aggAcct: String(accountId || '') })));
+    for (const pos of data.positions) add(pos, String(accountId || ''));
   }
   for (const [accountId, list] of Object.entries(etoroPositionsAll || {})) {
-    if (Array.isArray(list)) rows.push(...list.map(pos => ({ ...pos, _aggAcct: String(accountId || pos._acct || '') })));
+    if (Array.isArray(list)) for (const pos of list) add(pos, String(accountId || pos._acct || ''));
   }
+  return index;
+}
 
-  const positions = rows.filter(pos => normalizePortSymbol(pos?.symbol) === sym);
+function getPortfolioLiveAggregateForSymbol(symbol, aggIndex = null) {
+  const sym = normalizePortSymbol(symbol);
+  if (!sym) return null;
+
+  const entries = (aggIndex || portfolioLiveAggregateIndex()).get(sym) || [];
   const seenPositions = new Set();
   const unique = [];
-  for (const pos of positions) {
-    const key = `${pos._aggAcct || pos._acct || pos.accountId || ''}:${pos.positionId || pos.openTimestamp || pos.openRate || ''}:${pos.amount || ''}:${pos.units || ''}`;
+  for (const [pos, acct] of entries) {
+    const key = `${acct || pos._acct || pos.accountId || ''}:${pos.positionId || pos.openTimestamp || pos.openRate || ''}:${pos.amount || ''}:${pos.units || ''}`;
     if (seenPositions.has(key)) continue;
     seenPositions.add(key);
     unique.push(pos);
@@ -2430,8 +2443,9 @@ function getFilteredPositions(s) {
     ? Object.fromEntries(rows.map(row => [normalizePortSymbol(row.symbol), row]))
     : groupPortRowsByTicker(rows);
   const attentionBySymbol = {};
+  const aggIndex = portfolioLiveAggregateIndex();
   for (const group of Object.values(attentionGroups)) {
-    const reasons = portfolioAttentionReasonsForRow(group);
+    const reasons = portfolioAttentionReasonsForRow(group, aggIndex);
     if (reasons.length) attentionBySymbol[normalizePortSymbol(group.symbol)] = reasons;
   }
   if (s.attentionOnly) {
