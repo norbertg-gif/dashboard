@@ -7192,6 +7192,7 @@ def get_chart(
                 # Load existing signals for this ticker
                 slog = load_signals_log()
                 ticker_slog = slog.get(ticker.upper(), {})
+                changed_entries = {}
 
                 # Score all closed candles (exclude last if today is open)
                 today_date = pd.Timestamp.now("UTC").tz_localize(None).normalize().tz_localize(None)
@@ -7224,6 +7225,7 @@ def get_chart(
                                 "details": details,
                                 "rules_version": SIGNAL_RULES_VERSION,
                             }
+                            changed_entries[date_key] = ticker_slog[date_key]
                         # Auto-kontext: dopočítaj chýbajúci kontext (nový aj starý
                         # záznam). Posledná uzavretá sviečka vždy; staršie do vyčerpania
                         # rozpočtu. Žiadny look-ahead — build_signal_context si dáta oreže.
@@ -7234,6 +7236,7 @@ def get_chart(
                                 ctx = build_signal_context(df_d, row_date, details, zscore, weekly_bullish)
                                 if ctx:
                                     entry["context"] = ctx
+                                    changed_entries.setdefault(date_key, {})["context"] = ctx
                                     if not is_latest:
                                         _ctx_budget -= 1
                         # Always include in chart signals (from log if exists)
@@ -7245,11 +7248,8 @@ def get_chart(
                             "close": saved.get("close", round(float(row["Close"]), 2)),
                         })
 
-                # Persist any new signals
-                if ticker_slog:
-                    slog[ticker.upper()] = ticker_slog
-                    # Zlúčiť, nie prepísať — scanner môže práve bežať s vlastnou snímkou.
-                    _merge_save_signals_log({ticker.upper(): ticker_slog})
+                if changed_entries:
+                    _merge_save_signals_log({ticker.upper(): changed_entries})
 
                 # Today's score (informational only — not saved, candle not closed)
                 # Weekly bias must still confirm for today's live marker
@@ -12311,26 +12311,37 @@ def _home_activity(ticker: str, record: dict, today: date) -> list[dict]:
     return items
 
 
+_home_decision_archive_lock = threading.Lock()
+_home_decision_archive_hashes: dict[str, bytes] = {}
+
+
 def _archive_home_decisions(result: dict) -> None:
     """Keep the decisions served by Home and the age of their portfolio data."""
     if not result["snapshot_at"]:
         return
-    captured = datetime.now(timezone.utc)
-    path = HOME_DECISION_HISTORY_DIR / captured.strftime("%Y-%m-%d") / (
-        captured.strftime("%H%M%S-%f") + ".json"
-    )
-    try:
-        _atomic_write_json(path, {
-            "captured_at": captured.isoformat(),
-            "portfolio_at": result["snapshot_at"],
-            "account": result["account"],
-            "sections": result["sections"],
-            "unavailable": result["unavailable"],
-            "earnings_reported": result["earnings_reported"],
-            "ema200_week": result["ema200_week"],
-        })
-    except OSError as exc:
-        print(f"[home] Could not archive decisions: {type(exc).__name__}: {exc}")
+    account = result["account"]
+    content = {
+        "portfolio_at": result["snapshot_at"],
+        "account": account,
+        "sections": result["sections"],
+        "unavailable": result["unavailable"],
+        "earnings_reported": result["earnings_reported"],
+        "ema200_week": result["ema200_week"],
+    }
+    digest = hashlib.sha256(json.dumps(content, sort_keys=True).encode("utf-8")).digest()
+    with _home_decision_archive_lock:
+        if _home_decision_archive_hashes.get(account) == digest:
+            return
+        captured = datetime.now(timezone.utc)
+        path = HOME_DECISION_HISTORY_DIR / captured.strftime("%Y-%m-%d") / (
+            captured.strftime("%H%M%S-%f") + ".json"
+        )
+        try:
+            _atomic_write_json(path, {"captured_at": captured.isoformat(), **content})
+        except OSError as exc:
+            print(f"[home] Could not archive decisions: {type(exc).__name__}: {exc}")
+        else:
+            _home_decision_archive_hashes[account] = digest
 
 
 @app.get("/api/home/today")
@@ -12562,20 +12573,34 @@ def _purchase_timestamp(value) -> datetime | None:
     return stamp.astimezone(timezone.utc) if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
 
 
-def _prior_home_decision(opened: datetime, ticker: str) -> dict | None:
+def _read_home_decision_day(day) -> list:
+    entries = []
+    for path in sorted((HOME_DECISION_HISTORY_DIR / day.isoformat()).glob("*.json"), reverse=True):
+        try:
+            captured = datetime.strptime(f"{day} {path.stem}", "%Y-%m-%d %H%M%S-%f").replace(tzinfo=timezone.utc)
+            state = json.loads(path.read_text(encoding="utf-8"))
+            portfolio_at = _purchase_timestamp(state.get("portfolio_at"))
+            if portfolio_at is not None and portfolio_at <= captured:
+                entries.append((captured, portfolio_at, state))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            continue
+    return entries
+
+
+def _prior_home_decision(opened: datetime, ticker: str, archive_days: dict | None = None) -> dict | None:
     # The archive stores the time the decision was ready to serve, not the
     # time the calculation started. Never read a decision made after a fill.
+    if archive_days is None:
+        archive_days = {}
+    window = timedelta(days=2)
     for days_ago in range(3):
         day = opened.date() - timedelta(days=days_ago)
-        for path in sorted((HOME_DECISION_HISTORY_DIR / day.isoformat()).glob("*.json"), reverse=True):
+        if day not in archive_days:
+            archive_days[day] = _read_home_decision_day(day)
+        for captured, portfolio_at, state in archive_days[day]:
+            if captured >= opened or opened - captured > window or opened - portfolio_at > window:
+                continue
             try:
-                captured = datetime.strptime(f"{day} {path.stem}", "%Y-%m-%d %H%M%S-%f").replace(tzinfo=timezone.utc)
-                if captured >= opened or opened - captured > timedelta(days=2):
-                    continue
-                state = json.loads(path.read_text(encoding="utf-8"))
-                portfolio_at = _purchase_timestamp(state.get("portfolio_at"))
-                if portfolio_at is None or portfolio_at > captured or opened - portfolio_at > timedelta(days=2):
-                    continue
                 for section, rows in state["sections"].items():
                     for row in rows:
                         if etoro_symbol_to_yf(row["ticker"]).upper() == ticker:
@@ -12611,6 +12636,7 @@ def _recent_purchase_rows(positions, trades, cutoff, now, complete: bool) -> tup
             lot["amounts"].append(amount if amount is not None and amount > 0 else None)
 
     purchases = []
+    archive_days = {}
     for lot in sorted(lots.values(), key=lambda lot: lot["opened"], reverse=True):
         ticker, opened = lot["ticker"], lot["opened"]
         if opened < cutoff:
@@ -12618,7 +12644,7 @@ def _recent_purchase_rows(positions, trades, cutoff, now, complete: bool) -> tup
         prior = any(other["ticker"] == ticker and other["opened"] < opened
                     and any(end > opened for end in other["ends"]) for other in lots.values())
         same_time = sum(other["ticker"] == ticker and other["opened"] == opened for other in lots.values()) > 1
-        decision = _prior_home_decision(opened, ticker)
+        decision = _prior_home_decision(opened, ticker, archive_days)
         kind = "unknown"
         if prior and decision and decision.get("kind") in ("dca", "build"):
             kind = decision["kind"]
@@ -16675,6 +16701,7 @@ def run_checklist(tickers: str = "", days: int = 10):
 
     results = []
     slog = load_signals_log()
+    changed = {}
 
     for ticker in ticker_list:
         try:
@@ -16753,6 +16780,7 @@ def run_checklist(tickers: str = "", days: int = 10):
                                 df_d, row_date, details, zscore, weekly_bullish
                             )
                         ticker_slog[date_key] = entry
+                        changed.setdefault(ticker, {})[date_key] = entry
                     sig = {"date": date_key, "score": sc, "tier": tier, "close": round(close, 2)}
                     all_signals.append(sig)
                     if row_date.date() >= cutoff.date():
@@ -16778,7 +16806,7 @@ def run_checklist(tickers: str = "", days: int = 10):
                             "recent_signal": None, "weekly_bullish": False,
                             "signal_count": 0, "last_close": None})
 
-    save_signals_log(slog)
+    _merge_save_signals_log(changed)
     return {"results": results}
 
 

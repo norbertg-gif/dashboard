@@ -1937,6 +1937,7 @@ let pc_acIndex = -1;
 let pc_acResults = [];
 
 function onTickerInput(val) {
+  scheduleWsReconciliation();
   clearTimeout(pc_acTimer);
   pc_acIndex = -1;
   if (!val || val.length < 1) { pc_closeDropdown(); return; }
@@ -3409,6 +3410,7 @@ async function pc_ensureEarningsDate(ticker, refresh = false) {
 async function loadData(reoptimize = false, forceRefresh = false) {
   const ticker = document.getElementById('tickerInput').value.trim().toUpperCase();
   const period = document.getElementById('periodSel').value;
+  scheduleWsReconciliation();
   if (!ticker) return;
   const seq = ++pcLoadSeq;
   rememberPredictiveTicker(ticker);

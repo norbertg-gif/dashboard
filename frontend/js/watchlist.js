@@ -285,6 +285,7 @@ async function syncWatchlistFromServer() {
     const serverItems = normalizeWatchlistItems(data.items || []);
     if (data.initialized === true) {
       watchlist = serverItems;
+      scheduleWsReconciliation();
       localStorage.setItem('td_watchlist', JSON.stringify(watchlist));
       renderSidebar();
     } else if (localItems.length) {
@@ -307,6 +308,7 @@ function addToWatchlist(symbol, name = null, instrumentId = null) {
     wsSubscribe(instrumentId);
   }
   watchlist.push(item);
+  scheduleWsReconciliation();
   saveWatchlist();
   renderSidebar();
   fetchWatchlistPrice(symbol);
@@ -373,6 +375,7 @@ function refreshWatchlistButtons(symbol = null) {
 
 function removeFromWatchlist(symbol) {
   watchlist = watchlist.filter(w => w.symbol !== symbol);
+  scheduleWsReconciliation();
   saveWatchlist();
   renderSidebar();
   refreshWatchlistButtons(symbol);
@@ -645,6 +648,7 @@ function updateSidebarPriceCell(sym) {
 function clearWatchlist() {
   if (!confirm('Vymazať celý watchlist?')) return;
   watchlist = [];
+  scheduleWsReconciliation();
   saveWatchlist();
   renderSidebar();
   setStatus('Watchlist vymazaný', '');
@@ -671,6 +675,7 @@ function wlSave(list) {
     const existing = watchlist.find(w => w.symbol === symbol);
     return existing || {symbol, price:null, chg:null};
   });
+  scheduleWsReconciliation();
   saveWatchlist();
   renderSidebar();
 }

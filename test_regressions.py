@@ -845,10 +845,81 @@ assert.deepEqual(calls,{totals:1,rows:2,header:2,summary:1,filtered:1});
 """
         subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 
+    def test_ws_reconciliation_deduplicates_and_keeps_shared_consumers(self):
+        script = """
+const fs=require('fs'), vm=require('vm'), assert=require('node:assert/strict');
+const sent=[], nodes={p:'PANEL', dock:'DOCK', verdict:'VERDICT', tickerInput:'ANALYTICS'};
+const c={crypto:{randomUUID:()=> 'test'}, socket:{readyState:1,send:msg=>sent.push(JSON.parse(msg))},
+  registry:{p:{},dock:{},verdict:{}}, watchlist:[{symbol:'WATCH',instrumentId:'2'}],
+  portState:{main:{data:{positions:[{symbol:'HELD',instrumentId:3,type:'Stock'}]}}},
+  portfolioAccountData:{'2':{orders:[{symbol:'PENDING',instrumentId:4,type:'Crypto'}]}},
+  instrumentIdCache:{PANEL:1,DOCK:5,VERDICT:6,ANALYTICS:7},
+  cacheInstrumentId:(sym,id)=>{ if(sym)c.instrumentIdCache[sym]=id; },
+  document:{getElementById:id=>({value:nodes[id],querySelector:()=>({value:nodes[id]})})}};
+vm.createContext(c);
+vm.runInContext(fs.readFileSync('frontend/js/live.js','utf8'),c);
+const run=code=>vm.runInContext(code,c);
+run(`etoroWs=socket; wsAuthenticated=true;
+  etoroPositionsAll['2']=[{symbol:'ETF',instrumentId:8,type:'ETF'}];
+  etoroOrdersAll['1']=[{symbol:'LIMIT',instrumentId:9,type:'Stock'}];
+  wsSubscribe('1'); wsSubscribe(1);`);
+assert.equal(sent.length,1);
+run('reconcileWsSubscriptions()');
+assert.equal(sent.length,2);
+assert.deepEqual(sent[1].data.topics.sort(),[2,3,4,5,6,7,8,9].map(n=>'instrument:'+n));
+run(`wsLivePrices[1]={last:100}; lastAppliedQuoteMs[1]=123; _livePending.add(1);
+  delete registry.p; reconcileWsSubscriptions();`);
+assert.deepEqual(sent[2],{id:'test',operation:'Unsubscribe',data:{topics:['instrument:1']}});
+assert.equal(sent.length,3);
+assert.equal(run('wsSubscribed.has(1) || 1 in wsLivePrices || 1 in lastAppliedQuoteMs || _livePending.has(1)'),false);
+run('wsSubscribeAll()');
+assert.equal(sent[3].operation,'Subscribe');
+assert.deepEqual(sent[3].data.topics.sort(),sent[1].data.topics);
+"""
+        subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+    def test_removed_chart_aborts_load_and_paginated_history(self):
+        script = self._js_functions("frontend/js/charts.js", [
+            "loadChart", "loadOlderChartData", "removePanel",
+        ]) + """
+const assert=require('node:assert/strict');
+const registry={}, inputs={'.p-sym':{value:'AAA'},'.interval-sel':{value:'1d'}};
+const panel={querySelector:s=>inputs[s],remove(){}};
+const document={getElementById:()=>panel};
+const API='', CHART_INITIAL_BARS=300, CHART_HISTORY_PAGE=300, activeAccount='1', activePanelId=null;
+let maximizedPanelId=null;
+const scheduleWsReconciliation=()=>{}, applyChartPortfolioFlag=()=>{}, ensureHoldingsForChartFlags=()=>{},
+  getActiveIndicators=()=>'', ohlcvBatchKey=()=>'', ohlcvBatchTake=()=>null, saveLayout=()=>{}, renderSidebar=()=>{};
+let requests=[], touches=0;
+const fetch=async (url,{signal})=>({
+  ok:true,json:()=>new Promise(resolve=>requests.push({resolve,signal})),
+});
+const wsSubscribe=()=>touches++, cacheInstrumentId=()=>touches++;
+(async()=>{
+  const r={loadSeq:0,indicators:{},panelAbortController:new AbortController(),
+    _rawChartData:[{time:100}],hasMoreHistory:true,
+    mainChart:{remove(){},timeScale(){touches++;}},ro:{disconnect(){}}};
+  registry.p=r;
+  const load=loadChart('p',{silent:true});
+  const history=loadOlderChartData('p');
+  await Promise.resolve();
+  assert.equal(requests.length,2);
+  removePanel('p');
+  assert.ok(requests.every(request=>request.signal.aborted));
+  // Simulate a body resolving despite abort, after the id has been recreated.
+  registry.p={loadSeq:r.loadSeq};
+  for (const request of requests) request.resolve({instrumentId:123,data:[{time:50}],hasMore:false});
+  await Promise.all([load,history]);
+  assert.equal(touches,0);
+  assert.equal(r.hasMoreHistory,true);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+        subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
     def test_stale_snapshot_overrides_recent_timestamp_and_recovers(self):
         script = """
 const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
-const c={API:'',console,stale:true};
+const c={API:'',console,stale:true,setTimeout:()=>1,clearTimeout:()=>{}};
 c.fetch=async()=>({ok:true,json:async()=>({stale:c.stale,positions:[],orders:[]})});
 vm.createContext(c);
 vm.runInContext(fs.readFileSync('frontend/js/live.js','utf8'),c);
@@ -870,7 +941,8 @@ const s={account:'1'};
 const API='', etoroPositionsStale={'1':true}, etoroPositionsAll={}, etoroOrdersAll={},
       etoroPositionsFetchedAt={}, portfolioAccountData={};
 const getPortState=()=>s, renderPortPanel=()=>{},preparePortfolioSnapshot=()=>{},
-      rememberLiveInstruments=()=>{},hydrateOrderRates=async()=>{},updateHeaderEquities=()=>{};
+      rememberLiveInstruments=()=>{},hydrateOrderRates=async()=>{},updateHeaderEquities=()=>{},
+      scheduleWsReconciliation=()=>{};
 let stale=false;
 const fetch=async()=>({ok:true,json:async()=>({stale,positions:[],orders:[]})});
 (async()=>{
@@ -884,6 +956,78 @@ const fetch=async()=>({ok:true,json:async()=>({stale,positions:[],orders:[]})});
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
         subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
+class SignalsLogRegressionTests(unittest.TestCase):
+    def setUp(self):
+        last_day = pd.Timestamp.now("UTC").tz_localize(None).normalize() - pd.Timedelta(days=1)
+        dates = pd.date_range(end=last_day, periods=25)
+        self.bars = pd.DataFrame(
+            {"Open": 100.0, "High": 102.0, "Low": 99.0, "Close": 101.0, "Volume": 1000},
+            index=dates,
+        )
+        self.day = str(last_day.date())
+        self.details = {"trend": "up"}
+
+    def test_checklist_keeps_signals_written_after_its_initial_read(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(tb, "SIGNALS_LOG", Path(tmp) / "signals.json"), \
+             patch.object(tb, "SIGNALS_ARCHIVE", Path(tmp) / "archive.json"):
+            old_day = str(self.bars.index[-2].date())
+            tb._merge_save_signals_log({"SCAN": {old_day: {"score": 70}}})
+
+            def download(*_args):
+                tb._merge_save_signals_log({
+                    "OTHER": {self.day: {"score": 80}},
+                    "SCAN": {old_day: {"context": {"regime": "concurrent"}}},
+                })
+                return self.bars
+
+            with patch.object(tb, "_read_scanner_daily_cache", return_value=None), \
+                 patch.object(tb, "_yf_download_cached", side_effect=download), \
+                 patch.object(tb, "score_signal_day", return_value=(90, self.details)), \
+                 patch.object(tb, "signal_qualifies", return_value=True), \
+                 patch.object(tb, "build_signal_context", return_value=None):
+                result = tb.run_checklist("SCAN")
+            self.assertIsNone(result["results"][0]["error"])
+            saved = tb.load_signals_log()
+            self.assertEqual(saved["OTHER"][self.day], {"score": 80})
+            self.assertEqual(saved["SCAN"][old_day], {"score": 70, "context": {"regime": "concurrent"}})
+            self.assertEqual(saved["SCAN"][self.day]["score"], 90)
+
+    def test_chart_saves_only_new_entries_or_new_context(self):
+        context = {"regime": {"label": "Trend"}}
+        entry = {"score": 90, "tier": "strong", "close": 101.0, "context": context}
+        saved = {"TEST": {str(stamp.date()): dict(entry) for stamp in self.bars.index[5:]}}
+        pred = {"composite": 0.1, "open": 100, "close": 101, "high": 102, "low": 99,
+                "signals": {"atr": {"value": 2}}}
+        with patch.object(tb, "_yf_download_cached", return_value=self.bars), \
+             patch.object(tb, "load_signals_log", return_value=saved), \
+             patch.object(tb, "load_weights_log", return_value={}), \
+             patch.object(tb, "run_backtest_cached", return_value={}), \
+             patch.object(tb, "predict_next_candle", return_value=pred), \
+             patch.object(tb, "_etoro_display_candles", return_value=None), \
+             patch.object(tb, "_earnings_next_date", return_value=None), \
+             patch.object(tb, "build_signal_representation_comparison", return_value={}), \
+             patch.object(tb, "score_signal_day", return_value=(90, self.details)), \
+             patch.object(tb, "signal_qualifies", return_value=True), \
+             patch.object(tb, "ENABLE_SIGNAL_CONTEXT_BACKFILL", True), \
+             patch.object(tb, "build_signal_context", return_value=context), \
+             patch.object(tb, "_merge_save_signals_log") as merge:
+            result = tb.get_chart("TEST", detail="basic")
+            self.assertEqual(len(result["daily_buy_signals"]), len(saved["TEST"]))
+            merge.assert_not_called()
+
+            del saved["TEST"][self.day]["context"]
+            tb.get_chart("TEST", detail="basic")
+            merge.assert_called_once_with({"TEST": {self.day: {"context": context}}})
+            merge.reset_mock()
+
+            del saved["TEST"][self.day]
+            tb.get_chart("TEST", detail="basic")
+            changed, = merge.call_args.args
+            self.assertEqual(set(changed["TEST"]), {self.day})
+            self.assertEqual(changed["TEST"][self.day]["context"], context)
 
 
 class HistoryExportRegressionTests(unittest.TestCase):
@@ -1961,6 +2105,7 @@ class HomeTodayRegressionTests(unittest.TestCase):
         self.real_earnings = tb._earnings_next_date
         for name, kwargs in {
             "_HOME_TODAY_CACHE": {"new": {}},
+            "_home_decision_archive_hashes": {"new": {}},
             "HOME_DECISION_HISTORY_DIR": {"new": Path(history.name)},
             "_assistant_snapshot": {"side_effect": lambda account: self.snapshot},
             "_dash_settings": {"return_value": dict(tb.DASH_SETTINGS_DEFAULTS)},
@@ -1990,6 +2135,43 @@ class HomeTodayRegressionTests(unittest.TestCase):
         self.assertEqual(archived["sections"], first["sections"])
         self.assertEqual(archived["portfolio_at"], first["snapshot_at"])
         self.assertGreaterEqual(archived["captured_at"], first["generated_at"])
+
+    def test_fresh_home_requests_archive_only_changed_content(self):
+        self.payload()
+        self.payload()
+        first, = tb.HOME_DECISION_HISTORY_DIR.glob("*/*.json")
+        self.snapshot["ts"] += 1
+        self.payload()
+        self.payload()
+        self.assertEqual(len(list(tb.HOME_DECISION_HISTORY_DIR.glob("*/*.json"))), 2)
+        self.assertTrue(first.is_file())
+
+    def test_prior_home_decision_memoizes_days_without_changing_selection(self):
+        opened = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
+        before = opened - timedelta(hours=1)
+        for captured, portfolio_at, kind in (
+            (opened + timedelta(hours=1), opened, "future"),
+            (opened, before, "at-fill"),
+            (opened - timedelta(minutes=10), opened - timedelta(days=2, minutes=1), "stale"),
+            (before, before, "dca"),
+            (opened - timedelta(days=1), opened - timedelta(days=1), "build"),
+        ):
+            day_dir = tb.HOME_DECISION_HISTORY_DIR / captured.date().isoformat()
+            tb._atomic_write_json(day_dir / captured.strftime("%H%M%S-%f.json"), {
+                "captured_at": captured.isoformat(), "portfolio_at": portfolio_at.isoformat(),
+                "sections": {"actions": [{"ticker": "AAA", "kind": kind}]},
+            })
+        cases = [(opened, "AAA"), (opened, "MISSING"), (before, "AAA"), (opened - timedelta(days=2), "AAA")]
+        expected = [tb._prior_home_decision(stamp, ticker) for stamp, ticker in cases]
+        self.assertEqual(expected[0]["kind"], "dca")
+        self.assertEqual(expected[1], {"section": "absent", "captured_at": before.isoformat()})
+        self.assertEqual(expected[2]["kind"], "build")
+        self.assertIsNone(expected[3])
+        days = {}
+        with patch.object(tb, "_read_home_decision_day", wraps=tb._read_home_decision_day) as read:
+            actual = [tb._prior_home_decision(stamp, ticker, days) for stamp, ticker in cases]
+        self.assertEqual(actual, expected)
+        self.assertEqual(read.call_count, len(days))
 
     def test_home_activity_keeps_individual_ratings_and_only_reported_earnings(self):
         today = self.now.date().isoformat()

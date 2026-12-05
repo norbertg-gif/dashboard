@@ -977,6 +977,7 @@ async function doSearch(q) {
   } catch(e) { if (!ddHovered) ddEl.innerHTML = `<div class="dd-empty">Chyba: ${e.message}</div>`; }
 }
 function onSymInput(e) {
+  scheduleWsReconciliation();
   ddTarget = e.target; clearTimeout(ddTimer);
   const q = e.target.value.trim();
   if (!q) { closeDropdown(); return; }
@@ -1265,17 +1266,21 @@ function applyChartEventMarkers(id, symbol, r, candles) {
 
 async function loadChartEvents(id, symbol, r, candles) {
   if (!r.indicators?.events || !symbol || !candles?.length) return;
+  const isCurrent = () => registry[id] === r &&
+    document.getElementById(id)?.querySelector('.p-sym')?.value?.trim()?.toUpperCase() === symbol;
   try {
-    const response = await fetch(`${API}/api/chart-events/${encodeURIComponent(symbol)}`);
+    const response = await fetch(`${API}/api/chart-events/${encodeURIComponent(symbol)}`, { signal: r.panelAbortController?.signal });
+    if (!isCurrent()) return;
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
-    if (registry[id] !== r || document.getElementById(id)?.querySelector('.p-sym')?.value?.trim()?.toUpperCase() !== symbol) return;
+    if (!isCurrent()) return;
     r._chartEvents = Array.isArray(payload.events) ? payload.events : [];
     r._chartEventsFetchedFor = symbol;
     const button = document.getElementById(`ind-${id}-events`);
     if (button && payload.stale) button.title = payload.reason || 'Teraz sa nepodarilo obnoviť udalosti; zobrazené uložené dáta.';
     applyChartEventMarkers(id, symbol, r, candles);
   } catch (error) {
+    if (!isCurrent() || error.name === 'AbortError') return;
     const button = document.getElementById(`ind-${id}-events`);
     if (button) button.title = 'Udalosti sa teraz nepodarilo načítať; skúste to znova neskôr.';
     console.warn('chart events failed:', error);
@@ -1629,7 +1634,7 @@ function createPanel(cfg) {
     userAdjustedView: false,
     viewSaveTimer: null,
     lastWizardData: null, avgPriceLine: null, entryPriceLines: [], orderPriceLines: [], etoroPct: null,
-    abortController: null, loadSeq: 0,
+    abortController: null, panelAbortController: new AbortController(), loadSeq: 0,
     _rawChartData: [], hasMoreHistory: false, historyLoading: false,
     _markerMeta: {},
     _eventMarkersList: [], _chartEventsFetchedFor: null,
@@ -2335,10 +2340,13 @@ function resolveMarkerTime(pos, chartData, interval = '1d') {
 // tu len znovupoužitý ako chart overlay.
 async function applyEarningsMarkers(id, symbol, r, chartData) {
   if (!r.candleSeries || !chartData?.length) return;
+  const isCurrent = () => registry[id] === r && r._earningsFetchedFor === symbol;
   try {
-    const resp = await fetch(`${API}/api/ticker/insights/${encodeURIComponent(symbol)}`);
+    const resp = await fetch(`${API}/api/ticker/insights/${encodeURIComponent(symbol)}`, { signal: r.panelAbortController?.signal });
+    if (!isCurrent()) return;
     if (!resp.ok) { r._earningsMarkers = []; return; }
     const data = await resp.json();
+    if (!isCurrent()) return;
     // h.date je skutočný dátum zverejnenia výsledkov (Finnhub /calendar/earnings);
     // h.quarter je len popisný label ("Q2 2026") pre tooltip, nie pozícia na grafe —
     // predtým sa omylom použil quarter/period (koniec fiškálneho kvartálu), čo
@@ -2374,7 +2382,7 @@ async function applyEarningsMarkers(id, symbol, r, chartData) {
     }).filter(Boolean);
     setSeriesMarkers(r.candleSeries, combinedChartMarkers(r));
   } catch (e) {
-    console.warn('earnings markers failed:', e);
+    if (isCurrent() && e.name !== 'AbortError') console.warn('earnings markers failed:', e);
   }
 }
 
@@ -2416,7 +2424,7 @@ function applyDockAnalystTarget(id, symbol, r) {
     const target = Number(info?.target);
     // Panel sa mohol medzitým prekresliť alebo prepnúť na iný ticker.
     if (!Number.isFinite(target) || target <= 0) return;
-    if (!r.candleSeries || r.loadSeq !== seq) return;
+    if (registry[id] !== r || !r.candleSeries || r.loadSeq !== seq) return;
     try {
       const pl = r.candleSeries.createPriceLine({
         price:            target,
@@ -2553,6 +2561,7 @@ function refreshEntryLineTitles(r) {
 }
 
 async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
+  const loadSeq = r.loadSeq;
   const priceScale = opts.priceScale !== false;
   // Vymaž staré price lines
   if (r.avgPriceLine) {
@@ -2585,6 +2594,7 @@ async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
   for (const acct of accts) {
     if (positionsStale(acct)) {
       await loadPositionsForAccount(acct);
+      if (registry[id] !== r || r.loadSeq !== loadSeq) return;
     }
   }
 
@@ -2813,6 +2823,9 @@ async function loadOlderChartData(id) {
   if (!sym || !interval || firstTime == null) return;
 
   r.historyLoading = true;
+  const loadSeq = r.loadSeq;
+  const isCurrent = () => registry[id] === r && r.loadSeq === loadSeq &&
+    panel.querySelector('.p-sym')?.value.trim().toUpperCase() === sym;
   try {
     const indParam = getActiveIndicators(id);
     const wizardInds = r.indicators.wizard ? 'ema,ichimoku,rsi,adx,macd,bb,obv,stochrsi' : '';
@@ -2828,9 +2841,11 @@ async function loadOlderChartData(id) {
       limit: String(CHART_HISTORY_PAGE),
       before: String(firstTime),
     });
-    const resp = await fetch(`${API}/api/ohlcv?${params}`);
+    const resp = await fetch(`${API}/api/ohlcv?${params}`, { signal: r.panelAbortController?.signal });
+    if (!isCurrent()) return;
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const payload = await resp.json();
+    if (!isCurrent()) return;
     const older = Array.isArray(payload.data) ? payload.data : [];
     if (!older.length) {
       r.hasMoreHistory = false;
@@ -2844,13 +2859,13 @@ async function loadOlderChartData(id) {
     r.lastWizardData = r._rawChartData;
     r.hasMoreHistory = !!payload.hasMore;
     applyEtoroMarkers(id, sym, r, r._rawChartData, { priceScale: !r.indicators.ha })
-      .then(() => updateChartLiveBadges(id))
+      .then(() => { if (isCurrent()) updateChartLiveBadges(id); })
       .catch(e => console.warn('eToro markers after history load failed:', e));
     if (visible) {
       try { r.mainChart.timeScale().setVisibleRange(visible); } catch(e) {}
     }
   } catch(e) {
-    console.warn(`Staršia história ${sym} zlyhala:`, e);
+    if (isCurrent() && e.name !== 'AbortError') console.warn(`Staršia história ${sym} zlyhala:`, e);
   } finally {
     r.historyLoading = false;
   }
@@ -2861,6 +2876,7 @@ async function loadChart(id, opts = {}) {
   const sym      = panel.querySelector('.p-sym').value.trim().toUpperCase();
   const period   = 'auto';
   const interval = panel.querySelector('.interval-sel').value;
+  scheduleWsReconciliation();
   if (!sym) return;
   applyChartPortfolioFlag(id);
   ensureHoldingsForChartFlags();
@@ -2896,6 +2912,8 @@ async function loadChart(id, opts = {}) {
   if (r.abortController) r.abortController.abort();
   r.abortController = new AbortController();
   const loadSeq = ++r.loadSeq;
+  const isCurrent = () => registry[id] === r && r.loadSeq === loadSeq &&
+    panel.querySelector('.p-sym').value.trim().toUpperCase() === sym;
   const btn = document.getElementById('btn-'+id), infoEl = document.getElementById('info-'+id), ovEl = document.getElementById('ov-'+id);
   if (!opts.silent) {
     panel.classList.remove('error-state'); panel.classList.add('loading-state');
@@ -2939,8 +2957,14 @@ async function loadChart(id, opts = {}) {
       const cacheBust = opts.bypassDataCache ? `&_=${Date.now()}` : '';
       const url = `${API}/api/ohlcv?symbol=${encodeURIComponent(sym)}&period=${period}&interval=${interval}&indicators=${allInds}&ha=${haParam}&account=${acct}&refresh=${refreshParam}&limit=${CHART_INITIAL_BARS}${cacheBust}`;
       const resp = await fetch(url, { signal: r.abortController.signal, cache: opts.bypassDataCache ? 'no-store' : 'default' });
-      if (!resp.ok) { const e = await resp.json().catch(()=>({detail:resp.statusText})); throw new Error(e.detail); }
+      if (!isCurrent()) return;
+      if (!resp.ok) {
+        const e = await resp.json().catch(() => ({detail: resp.statusText}));
+        if (!isCurrent()) return;
+        throw new Error(e.detail);
+      }
       const payload = await resp.json();
+      if (!isCurrent()) return;
       ({ name, data, instrumentId } = payload);
       ichimokuFuture = payload.ichimoku_future;
       responseConsensusParams = payload.consensus_params;
@@ -2950,9 +2974,10 @@ async function loadChart(id, opts = {}) {
       cacheInstrumentId(sym, instrumentId);
       wsSubscribe(instrumentId);
     } else {
-      wsSubscribeSymbol(sym);
+      getInstrumentId(sym, r.panelAbortController?.signal).then(iid => {
+        if (isCurrent()) wsSubscribe(iid);
+      });
     }
-    if (loadSeq !== r.loadSeq) return;
     if (!data?.length) throw new Error('Žiadne dáta');
     r.ichimokuFuture = Array.isArray(ichimokuFuture) ? ichimokuFuture : [];
     if (responseConsensusParams) r.consensusParams = responseConsensusParams;
@@ -2983,7 +3008,7 @@ async function loadChart(id, opts = {}) {
         r.lastWizardData = r._rawChartData;
         if (!opts.skipEtoro) {
           applyEtoroMarkers(id, sym, r, r._rawChartData, { priceScale: !r.indicators.ha })
-            .then(() => updateChartLiveBadges(id))
+            .then(() => { if (isCurrent()) updateChartLiveBadges(id); })
             .catch(e => console.warn('eToro markers failed:', e));
         }
       }
@@ -3070,7 +3095,7 @@ async function loadChart(id, opts = {}) {
 
     if (!opts.skipEtoro) {
       applyEtoroMarkers(id, sym, r, data, { priceScale: !r.indicators.ha })
-        .then(() => updateChartLiveBadges(id))
+        .then(() => { if (isCurrent()) updateChartLiveBadges(id); })
         .catch(e => console.warn('eToro markers failed:', e));
     }
     // Earnings NIE JE viazané na skipEtoro — ide z /api/ticker/insights, nie
@@ -3087,11 +3112,13 @@ async function loadChart(id, opts = {}) {
     else if (r.indicators.events) applyChartEventMarkers(id, sym, r, data);
     if (data.patterns?.length) applyPatternMarkers(id, r, data.patterns);
     if (opts.refresh !== 1 && !opts.noLiveAfter) {
-      setTimeout(() => loadChart(id, { refresh: 1, silent: true, noLiveAfter: true }), 0);
+      setTimeout(() => {
+        if (isCurrent()) loadChart(id, { refresh: 1, silent: true, noLiveAfter: true });
+      }, 0);
     }
 
   } catch(e) {
-    if (e.name === 'AbortError') return;
+    if (!isCurrent() || e.name === 'AbortError') return;
     if (opts.silent) {
       console.warn('Silent chart refresh failed:', sym, e);
       return;
@@ -3100,7 +3127,7 @@ async function loadChart(id, opts = {}) {
     ovEl.textContent = e.message;
     panel.classList.remove('loading-state'); panel.classList.add('error-state');
   } finally {
-    if (loadSeq === r.loadSeq) {
+    if (registry[id] === r && loadSeq === r.loadSeq) {
       if (!opts.silent) btn.disabled = false;
       r.abortController = null;
     }
@@ -3113,6 +3140,7 @@ async function loadChart(id, opts = {}) {
 function removePortPanel(pid) {
   document.getElementById(pid)?.remove();
   delete portState[pid];
+  scheduleWsReconciliation();
   saveLayout();
 }
 
@@ -3154,6 +3182,8 @@ function removePanel(id) {
   }
   const r = registry[id];
   if (r) {
+    r.abortController?.abort();
+    r.panelAbortController?.abort();
     try { thRemove(id); } catch(e) {}
     clearTimeout(r.viewSaveTimer);
     r.ro.disconnect();
@@ -3167,6 +3197,7 @@ function removePanel(id) {
     if (r.ippChart) r.ippChart.remove();
     if (r.consensusChart) r.consensusChart.remove();
     delete registry[id];
+    scheduleWsReconciliation();
   }
   document.getElementById(id)?.remove();
   if (activePanelId === id) setActivePanel(null);

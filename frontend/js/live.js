@@ -7,7 +7,8 @@
 // ── ETORO WEBSOCKET LIVE CENY ────────────────────────────────────────────────
 let etoroWs = null;
 let wsReconnectTimer = null;
-let wsSubscribed = new Set();      // instrumentId-y ktoré sledujeme
+const wsSubscribed = new Set();    // instrumentId-y odoberané na aktuálnom spojení
+let wsReconcileTimer = null;
 const wsLivePrices = {};           // { instrumentId: { bid, ask, last, date } }
 let wsAuthenticated = false;
 const lastAppliedQuoteMs = {};
@@ -58,7 +59,7 @@ function wsConnect() {
           setWsStatus('live');
           console.log('eToro WS authenticated');
           // Subscribe na všetky sledované instrumenty
-          if (wsSubscribed.size > 0) wsSubscribeAll();
+          wsSubscribeAll();
           return;
         }
         for (const m of (msg.messages || [])) {
@@ -66,7 +67,7 @@ function wsConnect() {
             const c = typeof m.content === 'string' ? JSON.parse(m.content) : m.content;
             const topic = m.topic || '';
             const iid = parseInt(topic.replace('instrument:', ''));
-            if (iid) {
+            if (wsSubscribed.has(iid)) {
               const quoteMs = liveQuoteTimeMs(c.Date);
               if (!Number.isFinite(quoteMs) || quoteMs < (lastAppliedQuoteMs[iid] ?? -Infinity)) continue;
               wsLivePrices[iid] = {
@@ -113,35 +114,84 @@ async function wsAuth() {
 }
 
 function wsSubscribe(instrumentId) {
-  if (!instrumentId) return;
-  wsSubscribed.add(instrumentId);
-  if (wsAuthenticated && etoroWs?.readyState === 1) {
-    etoroWs.send(JSON.stringify({
-      id: crypto.randomUUID(),
-      operation: 'Subscribe',
-      data: { topics: [`instrument:${instrumentId}`], snapshot: true }
-    }));
-  }
+  const iid = Number(instrumentId);
+  if (!Number.isInteger(iid) || iid <= 0 || wsSubscribed.has(iid)) return;
+  wsSubscribeIds([iid]);
 }
 
-function wsSubscribeAll() {
-  if (!wsAuthenticated || !etoroWs || etoroWs.readyState !== 1) return;
-  const topics = [...wsSubscribed].map(id => `instrument:${id}`);
-  if (!topics.length) return;
+function wsSubscribeIds(ids) {
+  if (!ids.length || !wsAuthenticated || etoroWs?.readyState !== 1) return;
   etoroWs.send(JSON.stringify({
     id: crypto.randomUUID(),
     operation: 'Subscribe',
-    data: { topics, snapshot: true }
+    data: { topics: ids.map(iid => `instrument:${iid}`), snapshot: true }
   }));
+  for (const iid of ids) wsSubscribed.add(iid);
+}
+
+function desiredWsInstrumentIds() {
+  const desired = new Set();
+  const add = (symbol, instrumentId) => {
+    const iid = Number(instrumentId) || instrumentIdCache[String(symbol || '').trim().toUpperCase()];
+    if (Number.isInteger(iid) && iid > 0) {
+      cacheInstrumentId(symbol, iid);
+      desired.add(iid);
+    }
+  };
+  const addPortfolioRows = rows => {
+    for (const row of rows || []) {
+      if (row) add(row.symbol, row.instrumentId);
+    }
+  };
+  for (const item of watchlist) add(item.symbol, item.instrumentId);
+  for (const data of [...Object.values(portfolioAccountData), ...Object.values(portState).map(state => state.data)]) {
+    addPortfolioRows(data?.positions);
+    addPortfolioRows(data?.orders);
+  }
+  for (const rows of Object.values(etoroPositionsAll)) addPortfolioRows(rows);
+  for (const rows of Object.values(etoroOrdersAll)) addPortfolioRows(rows);
+  for (const id of Object.keys(registry)) {
+    add(document.getElementById(id)?.querySelector('.p-sym')?.value);
+  }
+  add(document.getElementById('tickerInput')?.value);
+  return desired;
+}
+
+function reconcileWsSubscriptions(reconnecting = false) {
+  const desired = desiredWsInstrumentIds();
+  const removed = [...wsSubscribed].filter(iid => !desired.has(iid));
+  if (!reconnecting && removed.length && wsAuthenticated && etoroWs?.readyState === 1) {
+    etoroWs.send(JSON.stringify({
+      id: crypto.randomUUID(),
+      operation: 'Unsubscribe',
+      data: { topics: removed.map(iid => `instrument:${iid}`) }
+    }));
+  }
+  for (const iid of removed) {
+    wsSubscribed.delete(iid);
+    delete wsLivePrices[iid];
+    delete lastAppliedQuoteMs[iid];
+    _livePending.delete(iid);
+  }
+  if (reconnecting) wsSubscribed.clear();
+  wsSubscribeIds([...desired].filter(iid => !wsSubscribed.has(iid)));
+}
+
+function scheduleWsReconciliation() {
+  clearTimeout(wsReconcileTimer);
+  wsReconcileTimer = setTimeout(() => reconcileWsSubscriptions(), 2000);
+}
+
+function wsSubscribeAll() {
+  reconcileWsSubscriptions(true);
 }
 
 function rememberLiveInstruments(rows) {
   (rows || []).forEach(row => {
     if (!row) return;
     cacheInstrumentId(row.symbol, row.instrumentId);
-    const iid = instrumentIdCache[(row.symbol || '').trim().toUpperCase()];
-    if (iid) wsSubscribe(iid);
   });
+  scheduleWsReconciliation();
 }
 
 function updatePositionRowsWithLive(rows, sym, livePrice, priceObj) {
@@ -369,11 +419,10 @@ function applyLivePriceUpdate(instrumentId) {
   return sym || null;
 }
 
-// Pridaj ticker do WS subscribe pri pridaní do watchlistu
 async function wsSubscribeSymbol(sym) {
   let iid = instrumentIdCache[sym];
   if (!iid) iid = await getInstrumentId(sym);
-  if (iid) { wsSubscribe(iid); }
+  if (desiredWsInstrumentIds().has(Number(iid))) wsSubscribe(iid);
 }
 
 // Štart WS pri inicializácii
@@ -422,6 +471,7 @@ async function loadPositionsForAccount(accountId, forceRefresh = false) {
         openTimestamp: p.openDateTime || null,
       }));
       etoroOrdersAll[accountId] = data.orders || [];
+      scheduleWsReconciliation();
       etoroPositionsStale[accountId] = Boolean(data.stale);
       if (!data.stale) etoroPositionsFetchedAt[accountId] = Date.now();
       return etoroPositionsAll[accountId];

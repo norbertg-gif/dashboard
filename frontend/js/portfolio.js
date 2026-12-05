@@ -1685,6 +1685,7 @@ async function loadPortData(pid, forceRefresh = false) {
     await hydrateOrderRates(s.data, account);
     if (account !== String(s.account)) return;
     portfolioAccountData[account] = s.data;
+    scheduleWsReconciliation();
     // Force refresh nech je vidieť aj v grafoch (etoroPositionsAll/etoroOrdersAll
     // sú samostatná cache pre chart panely) — inak by graf ešte 24h ukazoval
     // staré objednávky/pozície, hoci Portfólio už má čerstvé dáta.
@@ -1700,7 +1701,10 @@ async function loadPortData(pid, forceRefresh = false) {
     }
     updateHeaderEquities();
   } catch(e) {
-    if (account === String(s.account)) s.data = { error: e.message };
+    if (account === String(s.account)) {
+      s.data = { error: e.message };
+      scheduleWsReconciliation();
+    }
   } finally {
     s.loading = false;
     if (account !== String(s.account)) {
@@ -2909,6 +2913,7 @@ function renderPortPanel(pid) {
 // Portfolio akcie
 function portSetAccount(pid, acc) {
   const s = getPortState(pid); s.account = acc; s.data = null;
+  scheduleWsReconciliation();
   if (pid === 'main') {
     _dcaCache = { account: null, data: null };
   }

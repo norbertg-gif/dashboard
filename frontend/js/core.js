@@ -233,11 +233,11 @@ function getLogoWrapper(sym, size, dotColor) {
   </div>`;
 }
 
-async function getInstrumentId(sym) {
+async function getInstrumentId(sym, signal) {
   sym = (sym || '').trim().toUpperCase();
   if (instrumentIdCache[sym]) return instrumentIdCache[sym];
   try {
-    const r = await fetch(`${API}/api/etoro/instrument-id?symbol=${encodeURIComponent(sym)}&account=${activeAccount||'1'}`);
+    const r = await fetch(`${API}/api/etoro/instrument-id?symbol=${encodeURIComponent(sym)}&account=${activeAccount||'1'}`, { signal });
     if (r.ok) {
       const d = await r.json();
       if (d.instrumentId) { cacheInstrumentId(sym, d.instrumentId); return d.instrumentId; }
