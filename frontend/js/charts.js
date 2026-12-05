@@ -3291,6 +3291,14 @@ function chartSetNoCrypto() {
 function saveChartSetNoCrypto(el) {
   try { localStorage.setItem('td_set_no_crypto', el.checked ? '1' : '0'); } catch (e) {}
 }
+// „z portfólia“: Top pohyby idú cez portfolio-* varianty (server filtruje
+// pozície účtu), výsledky sa orežú na držané tituly oboch účtov.
+function chartSetPortfolioOnly() {
+  return document.getElementById('chart-set-portfolio')?.checked === true;
+}
+function saveChartSetPortfolio(el) {
+  try { localStorage.setItem('td_set_portfolio', el.checked ? '1' : '0'); } catch (e) {}
+}
 
 let chartSetRequest = null;
 // Šírka okienka podľa zobrazeného názvu sady — select sa inak naťahuje podľa
@@ -3306,8 +3314,9 @@ function fitChartSetSelect(select, label) {
 }
 
 async function openChartTickerSet(select) {
-  const set = select.value;
-  const label = select.selectedOptions[0]?.textContent;
+  const portfolioOnly = chartSetPortfolioOnly() && /^(movers|earnings)-/.test(select.value);
+  const set = portfolioOnly ? select.value.replace(/^movers-/, 'portfolio-') : select.value;
+  const label = (select.selectedOptions[0]?.textContent || '') + (portfolioOnly ? ' · z portfólia' : '');
   // Názov otvorenej sady ostáva v okienku cez prvú (prázdnu) položku — hodnota
   // sa vracia na '', aby šlo tú istú sadu vybrať znova (change by inak nevznikol).
   const placeholder = select.options[0];
@@ -3338,6 +3347,12 @@ async function openChartTickerSet(select) {
       return;
     }
     if (noCrypto) items = items.filter(item => !isCryptoTicker(item.symbol));
+    if (portfolioOnly && set.startsWith('earnings-')) {
+      if (!_holdings) await loadHoldings();
+      const held = new Set(Object.keys(_holdings || {}).map(normalizePortSymbol));
+      items = items.filter(item => held.has(normalizePortSymbol(item.symbol)));
+      if (chartSetRequest !== request) return;
+    }
     if (movers) items = items.slice(0, want);
     if (!items.length) {
       status.textContent = set === 'clipboard' ? 'Schránka neobsahuje žiadne tickery.' : 'Sada neobsahuje žiadne tickery.';

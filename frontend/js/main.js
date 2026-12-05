@@ -100,6 +100,8 @@ function submitTickerPalette(event) {
   try {
     const noCrypto = document.getElementById('chart-set-no-crypto');
     if (noCrypto) noCrypto.checked = localStorage.getItem('td_set_no_crypto') !== '0';
+    const portfolioOnly = document.getElementById('chart-set-portfolio');
+    if (portfolioOnly) portfolioOnly.checked = localStorage.getItem('td_set_portfolio') === '1';
     const entryLabels = document.getElementById('chart-entry-labels');
     if (entryLabels) entryLabels.checked = entryLabelsEnabled();
   } catch (e) {}
