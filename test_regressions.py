@@ -837,6 +837,11 @@ for (let i=0;i<30;i++) for (const id of [1,2]) {
 assert.equal(timers,1);
 vm.runInContext('flushLivePriceUpdates()',c);
 assert.deepEqual(calls,{totals:1,rows:2,header:1,summary:1,filtered:1});
+// Skryté Portfólio sa nepatchuje (pri prepnutí sa prekreslí celé), hlavička áno.
+c.activeMainTab='charts';
+c.q={last:200,date:new Date(Date.UTC(2026,11,4,16)).toISOString(),id:1};
+vm.runInContext('wsLivePrices[q.id]=q;onLivePriceUpdate(q.id);flushLivePriceUpdates()',c);
+assert.deepEqual(calls,{totals:1,rows:2,header:2,summary:1,filtered:1});
 """
         subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
 

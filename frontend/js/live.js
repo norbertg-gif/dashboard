@@ -260,9 +260,13 @@ function flushLivePriceUpdates() {
   if (!syms.size && !ids.length) return;
   if (activeMainTab === 'rates') updateRatesCells();
   if (!syms.size) return;
+  // Skryté Portfólio netreba patchovať: switchMainTab('portfolio') ho prekreslí
+  // celé z aktuálnych dát (renderPortMainView → renderPortPanel).
+  const portfolioVisible = activeMainTab === 'portfolio';
   for (const [pid, state] of Object.entries(portState)) {
     if (!state?.data) continue;
     recalcPortfolioLiveSummary(state.data);
+    if (!portfolioVisible) continue;
     updatePortfolioSummaryDom(pid, state.data);
     // Pohľad per ticker: zoskupené riadky raz za dávku, nie raz za symbol.
     const rows = state.view === 'ticker' ? getFilteredPositions(state) : null;
