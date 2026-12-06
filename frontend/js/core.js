@@ -655,24 +655,6 @@ function hideContextMenu() {
   document.getElementById('ctx-menu')?.remove();
 }
 
-// ── DARK / LIGHT MODE ────────────────────────────────────────────────────────
-let isLightMode = localStorage.getItem('td_theme') === 'light';
-
-function applyTheme() {
-  document.body.classList.toggle('light-mode', isLightMode);
-  const btn = document.getElementById('theme-toggle-btn');
-  if (btn) btn.textContent = isLightMode ? '☀️' : '🌙';
-  applyAccountTint(activeAccount || '1');
-  // Preaplikuj farby na všetky existujúce LWC grafy
-  applyThemeToAllCharts();
-}
-
-function toggleTheme() {
-  isLightMode = !isLightMode;
-  localStorage.setItem('td_theme', isLightMode ? 'light' : 'dark');
-  applyTheme();
-}
-
 // ── BASIC / ADVANCED UI MODE ────────────────────────────────────────────────
 // Basic je len vizuálny filter: výpočty a dáta ostávajú rovnaké, schová sa šum.
 const UI_MODE_KEY = 'td_ui_mode';

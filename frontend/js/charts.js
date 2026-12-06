@@ -505,43 +505,6 @@ function resetAllChartsToDefault() {
   loadAll();
 }
 
-function applyThemeToAllCharts() {
-  if (typeof _homePerformanceChart !== 'undefined' && _homePerformanceChart) applyChartTheme(_homePerformanceChart);
-  // Panel grafy (registry)
-  for (const [id, r] of Object.entries(registry)) {
-    if (r.mainChart) applyChartTheme(r.mainChart);
-    if (r.rsiChart)  applyChartTheme(r.rsiChart);
-    if (r.adxChart)  applyChartTheme(r.adxChart);
-    if (r.macdChart) applyChartTheme(r.macdChart);
-    if (r.ippChart) applyChartTheme(r.ippChart);
-    if (r.consensusChart) applyChartTheme(r.consensusChart);
-    if (r.consensusChart && r._rawChartData?.length) renderConsensus(id, r._rawChartData, r);
-  }
-  // Predictive tab grafy. Pozn.: classic-script top-level `let` nevytvára
-  // window.* vlastnosť (main.js to rieši len pre pc_realChartInst/
-  // pc_predChartInst cez defineProperty) — pc_dailyChartInst/pc_dailyMainInst/
-  // Analytika subpanely sú uložené v pc_subpanels, nie na window.*.
-  // Bežné identifikátory fungujú, lebo charts.js sa načíta až po predictive.js.
-  if (typeof pc_realChartInst !== 'undefined' && pc_realChartInst) applyChartTheme(pc_realChartInst);
-  if (typeof pc_predChartInst !== 'undefined' && pc_predChartInst) applyChartTheme(pc_predChartInst);
-  if (typeof pc_dailyChartInst !== 'undefined' && pc_dailyChartInst) applyChartTheme(pc_dailyChartInst);
-  if (typeof pc_dailyMainInst !== 'undefined' && pc_dailyMainInst) applyChartTheme(pc_dailyMainInst);
-  if (typeof pc_subpanels !== 'undefined') {
-    for (const manager of Object.values(pc_subpanels)) {
-      for (const type of ['rsi', 'adx', 'macd', 'consensus']) {
-        if (manager[type]?.chart) applyChartTheme(manager[type].chart);
-        if (type === 'consensus' && manager[type]?.consensusBars) {
-          const css = getComputedStyle(document.documentElement);
-          const up = css.getPropertyValue('--up').trim() || CHART_COLORS.up;
-          const down = css.getPropertyValue('--down').trim() || CHART_COLORS.down;
-          manager[type].consensusBars.forEach((series, index) => series.setData(
-            (manager[type].consensusPoints[index] || []).map(p => ({time:p.time,value:1,color:p.value===1?up:p.value===-1?down:'rgba(128,128,128,0.55)'}))));
-        }
-      }
-    }
-  }
-}
-
 // ── HELPERS ───────────────────────────────────────────────────────────────────
 const getIntervals = () => ALL_INTERVALS;
 
@@ -1046,10 +1009,6 @@ function getActiveIndicators(pid) {
 
 // ── CHART FACTORY ─────────────────────────────────────────────────────────────
 function getChartTheme() {
-  if (isLightMode) return {
-    bg:'#f8fafc', text:'#334155', grid:'#e2e8f0',
-    border:'#cbd5e1', crosshair:'#64748b55', crosshairLbl:'#f1f5f9',
-  };
   // Graphite canvas; indicator and candle colors remain unchanged.
   // bg z CSS premennej --chart-bg — rovnakú hodnotu používa pozadie .p-chart,
   // takže okolo canvasu nevznikne rámik inej farby.
@@ -1313,17 +1272,6 @@ function makeChart(container, height, opts={}) {
     rightPriceScale:{ borderColor:t.border, minimumWidth: CHART_RIGHT_SCALE_WIDTH },
     timeScale:{ borderColor:t.border, timeVisible:true, secondsVisible:false, visible:opts.timeVisible!==false },
     handleScroll:true, handleScale:true,
-  });
-}
-
-function applyChartTheme(chart) {
-  const t = getChartTheme();
-  chart.applyOptions({
-    layout:{ background:{type:'solid',color:t.bg}, textColor:t.text },
-    grid:{ vertLines:{color:t.grid}, horzLines:{color:t.grid} },
-    crosshair:{ mode:LightweightCharts.CrosshairMode.MagnetOHLC, vertLine:{color:t.crosshair,labelBackgroundColor:t.crosshairLbl}, horzLine:{color:t.crosshair,labelBackgroundColor:t.crosshairLbl} },
-    rightPriceScale:{ borderColor:t.border, minimumWidth: CHART_RIGHT_SCALE_WIDTH },
-    timeScale:{ borderColor:t.border },
   });
 }
 

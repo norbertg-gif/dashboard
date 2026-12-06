@@ -390,7 +390,207 @@ vm.runInContext(`
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
+class DarkThemeRegressionTests(unittest.TestCase):
+    def test_frontend_is_dark_only_and_preserves_glass_and_graphite_scopes(self):
+        frontend = Path(__file__).resolve().parent / "frontend"
+        for path in frontend.rglob("*"):
+            if path.suffix in {".js", ".css", ".html", ".svg"}:
+                with self.subTest(path=path):
+                    self.assertNotRegex(path.read_text(encoding="utf-8"),
+                                        r"light-mode|isLightMode|td_theme|theme-toggle-btn")
+        css = (frontend / "dashboard.css").read_text(encoding="utf-8")
+        self.assertIn(':where(html[data-variant="glass"] body) #hdr', css)
+        self.assertIn('html[data-variant="glass"][data-graphite="1"] body[data-main-tab]', css)
+        self.assertIn('id="graphite-charts-toggle"', (frontend / "trading_dashboard.html").read_text(encoding="utf-8"))
+
+
+class NewsTitleTranslationRegressionTests(unittest.TestCase):
+    titles = ["AMD reports results", "Intel raises guidance", "AAPL shares rise"]
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        now = tb._time_module.time()
+        items = [{"title": title, "kind": "wire", "published": now - i}
+                 for i, title in enumerate(self.titles)]
+        (self.root / "portfolio_news_v2.json").write_text(
+            json.dumps({"AMD": {"ts": now, "items": items, "error": None}}), encoding="utf-8")
+        for patcher in (
+            patch.object(tb, "DATA_ROOT", self.root),
+            patch.object(tb, "_portfolio_news_holdings", return_value={"AMD": "AMD"}),
+            patch.object(tb, "_get_portfolio_holdings", return_value={}),
+            patch.multiple(tb, _news_title_sk_cache=None, _news_title_sk_future=None, _news_title_sk_retry_at=0.0,
+                           _news_title_sk_provider_counts={"deepseek": 0, "gemini": 0}),
+            patch.dict(tb.os.environ, {"GOOGLE_API_KEY": "test-gemini-key", "DEEPSEEK_API_KEY": ""}),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def items(self):
+        return tb.get_portfolio_news()["tickers"][0]["items"]
+
+    @staticmethod
+    def gemini_result(titles):
+        return {"candidates": [{"content": {"parts": [{"text": json.dumps(titles)}]}}]}
+
+    @staticmethod
+    def deepseek_result(titles):
+        return {"choices": [{"message": {"content": json.dumps({"titles": titles})}}]}
+
+    @staticmethod
+    def provider_response(url, payload, status=200):
+        return tb.httpx.Response(status, json=payload, request=tb.httpx.Request("POST", url))
+
+    def test_deepseek_is_primary_and_uses_json_object_without_sampling(self):
+        fresh = ["AMD zverejňuje výsledky", "Intel zvyšuje výhľad", "Akcie AAPL rastú"]
+        response = self.provider_response(tb.NEWS_TITLE_SK_DEEPSEEK_URL, self.deepseek_result(fresh))
+        with patch.dict(tb.os.environ, {"DEEPSEEK_API_KEY": "test-deepseek-key"}), \
+             patch.object(tb.httpx.AsyncClient, "post", return_value=response) as post:
+            for _ in range(2):
+                self.assertEqual([item["title_sk"] for item in self.items()], fresh)
+        post.assert_awaited_once()
+        self.assertEqual(post.call_args.args, ("https://api.deepseek.com/chat/completions",))
+        kwargs = post.call_args.kwargs
+        self.assertEqual(kwargs["headers"], {"Authorization": "Bearer test-deepseek-key"})
+        self.assertNotIn("params", kwargs)
+        body = kwargs["json"]
+        self.assertEqual(body["model"], "deepseek-flash")
+        self.assertEqual(body["response_format"], {"type": "json_object"})
+        self.assertEqual(body["thinking"], {"type": "disabled"})
+        self.assertGreater(body["max_tokens"], 0)
+        self.assertTrue({"temperature", "top_p"}.isdisjoint(body))
+        self.assertIn('{"titles": [', body["messages"][0]["content"])
+        self.assertEqual(json.loads(body["messages"][0]["content"].splitlines()[-1]), self.titles)
+        self.assertEqual(tb._news_title_sk_provider_counts, {"deepseek": 3, "gemini": 0})
+
+    def test_disk_cache_and_ordered_batch_use_header_and_minimal_body(self):
+        cached = "AMD zverejňuje výsledky"
+        fresh = ["Intel zvyšuje výhľad", "Akcie AAPL rastú"]
+        path = self.root / "news_title_sk.json"
+        keys = [tb.hashlib.sha1(title.encode()).hexdigest() for title in self.titles]
+        path.write_text(json.dumps({keys[0]: cached}), encoding="utf-8")
+        response = self.provider_response(tb.NEWS_TITLE_SK_GEMINI_URL, self.gemini_result(fresh))
+        with patch.object(tb.httpx.AsyncClient, "post", return_value=response) as post:
+            for _ in range(2):
+                items = self.items()
+                self.assertEqual([item["title"] for item in items], self.titles)
+                self.assertEqual([item["title_sk"] for item in items], [cached, *fresh])
+        post.assert_awaited_once()
+        self.assertEqual(post.call_args.args, (
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",))
+        kwargs = post.call_args.kwargs
+        self.assertEqual(kwargs["headers"], {"x-goog-api-key": "test-gemini-key"})
+        self.assertNotIn("params", kwargs)
+        self.assertEqual(kwargs["timeout"], 12)
+        body = kwargs["json"]
+        self.assertEqual(set(body), {"contents", "generationConfig"})
+        self.assertEqual(body["generationConfig"], {"responseMimeType": "application/json",
+                                                   "thinkingConfig": {"thinkingLevel": "minimal"}})
+        self.assertEqual(json.loads(body["contents"][0]["parts"][0]["text"].splitlines()[-1]), self.titles[1:])
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), dict(zip(keys, [cached, *fresh])))
+
+    def test_deepseek_http_error_and_invalid_output_fall_back_to_gemini(self):
+        fresh = ["Výsledky AMD", "Výhľad Intelu", "Akcie AAPL rastú"]
+        url = tb.NEWS_TITLE_SK_DEEPSEEK_URL
+        gemini = self.provider_response(tb.NEWS_TITLE_SK_GEMINI_URL, self.gemini_result(fresh))
+        failures = (
+            self.provider_response(url, {}, status=503),
+            self.provider_response(url, self.deepseek_result(["", 42, "title"])),
+        )
+        for failure in failures:
+            with self.subTest(status=failure.status_code), \
+                 patch.dict(tb.os.environ, {"DEEPSEEK_API_KEY": "test-deepseek-key"}), \
+                 patch.object(tb, "_news_title_sk_cache", {}), \
+                 patch.object(tb.httpx.AsyncClient, "post", side_effect=[failure, gemini]) as post:
+                self.assertEqual([item["title_sk"] for item in self.items()], fresh)
+                self.assertEqual([call.args[0] for call in post.await_args_list],
+                                 [url, tb.NEWS_TITLE_SK_GEMINI_URL])
+                self.assertEqual(tb._news_title_sk_retry_at, 0)
+        self.assertEqual(tb._news_title_sk_provider_counts, {"deepseek": 0, "gemini": 6})
+
+    def test_both_fail_use_originals_and_back_off_for_ten_minutes(self):
+        deepseek = self.provider_response(tb.NEWS_TITLE_SK_DEEPSEEK_URL, self.deepseek_result([]))
+        gemini = self.provider_response(tb.NEWS_TITLE_SK_GEMINI_URL, self.gemini_result(["Výsledky AMD"]))
+        recovered = self.provider_response(tb.NEWS_TITLE_SK_DEEPSEEK_URL, self.deepseek_result(self.titles))
+        with patch.dict(tb.os.environ, {"DEEPSEEK_API_KEY": "test-deepseek-key"}), \
+             patch.object(tb.httpx.AsyncClient, "post", side_effect=[deepseek, gemini, recovered]) as post, \
+             patch.object(tb._time_module, "monotonic") as clock:
+            clock.return_value = 100
+            for now in (100, 699):
+                clock.return_value = now
+                items = self.items()
+                self.assertEqual([item["title"] for item in items], self.titles)
+                self.assertTrue(all("title_sk" not in item for item in items))
+            self.assertEqual([call.args[0] for call in post.await_args_list],
+                             [tb.NEWS_TITLE_SK_DEEPSEEK_URL, tb.NEWS_TITLE_SK_GEMINI_URL])
+            self.assertFalse((self.root / "news_title_sk.json").exists())
+            clock.return_value = 700
+            self.assertTrue(all("title_sk" not in item for item in self.items()))
+            self.items()
+            self.assertEqual(post.await_count, 3)
+
+    def test_slow_deepseek_leaves_time_for_gemini(self):
+        response = self.provider_response(tb.NEWS_TITLE_SK_GEMINI_URL, self.gemini_result(["Preklad"] * len(self.titles)))
+
+        async def post(url, **kwargs):
+            if url == tb.NEWS_TITLE_SK_DEEPSEEK_URL:
+                await asyncio.Event().wait()
+            return response
+
+        with patch.dict(tb.os.environ, {"DEEPSEEK_API_KEY": "test-deepseek-key"}), \
+             patch.object(tb, "NEWS_TITLE_SK_TIMEOUT_S", 2), \
+             patch.object(tb.httpx.AsyncClient, "post", side_effect=post) as mocked_post:
+            self.assertEqual([item["title_sk"] for item in self.items()], ["Preklad"] * len(self.titles))
+        self.assertEqual(mocked_post.await_count, 2)
+        self.assertEqual(tb._news_title_sk_retry_at, 0)
+
+    def test_no_key_skips_the_request(self):
+        with patch.dict(tb.os.environ, {"GOOGLE_API_KEY": ""}), patch.object(tb.httpx.AsyncClient, "post") as post:
+            self.assertTrue(all("title_sk" not in item for item in self.items()))
+        post.assert_not_called()
+
+    def test_deadline_falls_back_while_provider_is_still_running(self):
+        release = threading.Event()
+
+        async def wait_for_release(*args):
+            if not release.wait(5):
+                raise TimeoutError("Test did not release the Gemini response")
+            return ["Preklad"] * len(self.titles), "gemini"
+
+        with patch.object(tb, "NEWS_TITLE_SK_TIMEOUT_S", .05), \
+             patch.object(tb, "_request_news_title_translations", side_effect=wait_for_release) as translate:
+            try:
+                self.assertTrue(all("title_sk" not in item for item in self.items()))
+                future = tb._news_title_sk_future
+                self.assertFalse(future.done())
+                self.items()
+            finally:
+                release.set()
+            future.result(timeout=5)
+        translate.assert_awaited_once()
+        self.assertFalse((self.root / "news_title_sk.json").exists())
+
+    def test_scrubs_both_provider_keys_and_bearer_values(self):
+        with patch.dict(tb.os.environ, {"DEEPSEEK_API_KEY": "dk", "GOOGLE_API_KEY": "gk"}):
+            self.assertEqual(tb._scrub_token("dk gk Authorization: Bearer opaque-token"),
+                             "*** *** Authorization: Bearer ***")
+
+    def test_frontend_keys_and_sentiment_payload_use_original_title(self):
+        source = (Path(__file__).resolve().parent / "frontend/js/newsfeed.js").read_text(encoding="utf-8")
+        original_key = "item.url || ('title:' + String(item.title || '').trim().toLowerCase())"
+        self.assertEqual(source.count(original_key), 2)
+        self.assertIn("const title = escHtml(item.title || '');", source)
+        self.assertIn('data-news-title="${title}"', source)
+        self.assertIn("item.title_sk || item.title", source)
+
+
 class NewsTabRegressionTests(unittest.TestCase):
+    def setUp(self):
+        keys = patch.dict(tb.os.environ, {"DEEPSEEK_API_KEY": "", "GOOGLE_API_KEY": ""})
+        keys.start()
+        self.addCleanup(keys.stop)
+
     def item(self, title="Company news", published=None, source="Reuters", related=None, kind=None):
         row = {"title": title, "url": "https://example.com/news", "source": source,
                "published": published or tb._time_module.time(), "provider": "finnhub"}

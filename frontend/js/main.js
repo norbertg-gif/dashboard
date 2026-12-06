@@ -89,9 +89,7 @@ function submitTickerPalette(event) {
     else if (cfg.symbol) createPanel(cfg);
   }
 
-  // Aplikuj tému a tint podľa aktívneho účtu hneď pri štarte
-  isLightMode = localStorage.getItem('td_theme') === 'light';
-  applyTheme();
+  applyAccountTint(activeAccount || '1');
   applyUiMode();
   // Graphite vzhľad: CSS visí na html[data-graphite="1"], ktorý nastaví už
   // inline skript v <head> (bez bliknutia). Checkbox len zrkadlí a ukladá stav.

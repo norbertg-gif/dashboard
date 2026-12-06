@@ -32,9 +32,12 @@ function newsfeedSafeUrl(value) {
 
 function newsfeedItemHtml(item, ticker = '') {
   const title = escHtml(item.title || '');
+  const displayTitle = escHtml(item.title_sk || item.title || '');
+  const tooltip = item.title_sk ? ` title="${title}"` : '';
   const url = newsfeedSafeUrl(item.url);
-  let headline = title;
-  if (url) headline = `<a href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">${title}</a>`;
+  const headline = url
+    ? `<a href="${escHtml(url)}" target="_blank" rel="noopener noreferrer"${tooltip}>${displayTitle}</a>`
+    : tooltip ? `<span${tooltip}>${displayTitle}</span>` : displayTitle;
   const key = item.url || ('title:' + String(item.title || '').trim().toLowerCase());
   const attrs = `data-news-key="${escHtml(key)}" data-news-ticker="${escHtml(ticker)}" data-news-title="${title}" data-news-url="${escHtml(item.url || '')}" data-news-kind="${escHtml(item.kind || 'wire')}"`;
   const isNew = _newsNewKeys.has(key);
