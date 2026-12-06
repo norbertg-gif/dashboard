@@ -420,7 +420,7 @@ class NewsTitleTranslationRegressionTests(unittest.TestCase):
         for patcher in (
             patch.object(tb, "DATA_ROOT", self.root),
             patch.object(tb, "_news_title_sk_executor", executor),
-            patch.object(tb, "_portfolio_news_holdings", return_value={"AMD": "AMD"}),
+            patch.object(tb, "_portfolio_news_holdings", return_value=({"AMD": "AMD"}, {}, {})),
             patch.object(tb, "_get_portfolio_holdings", return_value={}),
             patch.multiple(tb, _news_title_sk_cache=None, _news_title_sk_future=None, _news_title_sk_retry_at=0.0,
                            _news_title_sk_provider_counts={"deepseek": 0, "gemini": 0}),
@@ -736,7 +736,7 @@ class NewsTabRegressionTests(unittest.TestCase):
                                   "publisher": "Reuters", "providerPublishTime": int(now - 3600),
                                   "relatedTickers": ["AMD"]}]}
 
-        with tempfile.TemporaryDirectory() as tmp, patch.object(tb, "DATA_ROOT", Path(tmp)),              patch.object(tb, "_portfolio_news_holdings", return_value={"AMD": "AMD Inc"}),              patch.object(tb, "_get_portfolio_holdings", return_value={}),              patch.object(tb.requests, "get", return_value=_Resp()) as get:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tb, "DATA_ROOT", Path(tmp)),              patch.object(tb, "_portfolio_news_holdings", return_value=({"AMD": "AMD Inc"}, {}, {})),              patch.object(tb, "_get_portfolio_holdings", return_value={}),              patch.object(tb.requests, "get", return_value=_Resp()) as get:
             cold = tb.get_portfolio_news()
             warm = tb.get_portfolio_news()
         self.assertEqual(get.call_count, 1)
@@ -751,7 +751,7 @@ class NewsTabRegressionTests(unittest.TestCase):
             if sym == "SLOW": _t.sleep(1)
             return ([self.item(sym, _t.time()-60)], None)
         with tempfile.TemporaryDirectory() as tmp, patch.object(tb, "DATA_ROOT", Path(tmp)), \
-             patch.object(tb, "_portfolio_news_holdings", return_value={"FAST": "F", "SLOW": "S"}), \
+             patch.object(tb, "_portfolio_news_holdings", return_value=({"FAST": "F", "SLOW": "S"}, {}, {})), \
              patch.object(tb, "_get_portfolio_holdings", return_value={}), \
              patch.object(tb, "_fetch_portfolio_ticker_news", side_effect=fetch), \
              patch.object(tb, "PORTFOLIO_NEWS_BATCH_BUDGET_S", 0.2):
@@ -766,7 +766,7 @@ class NewsTabRegressionTests(unittest.TestCase):
     def test_cache_atomic_and_seven_day_cutoff(self):
         now = tb._time_module.time()
         with tempfile.TemporaryDirectory() as tmp, patch.object(tb, "DATA_ROOT", Path(tmp)), \
-             patch.object(tb, "_portfolio_news_holdings", return_value={"OLD": "Old", "NEW": "New"}), \
+             patch.object(tb, "_portfolio_news_holdings", return_value=({"OLD": "Old", "NEW": "New"}, {}, {})), \
              patch.object(tb, "_get_portfolio_holdings", return_value={}):
             entries = {"OLD": {"ts": now, "items": [self.item("expired", now-8*86400)], "error": None},
                        "NEW": {"ts": now, "items": [self.item("fresh", now-60)], "error": None}}
@@ -784,7 +784,7 @@ class NewsTabRegressionTests(unittest.TestCase):
         cache = {sym: {"ts": now, "items": [self.item(sym, now-100, kind=kind)], "error": None}
                  for sym, kind in (("ALOW", "wire"), ("B", "commentary"), ("C", "wire"))}
         with tempfile.TemporaryDirectory() as tmp, patch.object(tb, "DATA_ROOT", Path(tmp)), \
-             patch.object(tb, "_portfolio_news_holdings", return_value=holdings), \
+             patch.object(tb, "_portfolio_news_holdings", return_value=(holdings, {}, {})), \
              patch.object(tb, "_get_portfolio_holdings", return_value={"ALOW": {"amount": 500}, "B": {"amount": 900}, "C": {"amount": 500}}):
             (Path(tmp)/"portfolio_news_v2.json").write_text(json.dumps(cache), encoding="utf-8")
             result = tb.get_portfolio_news()
@@ -800,7 +800,7 @@ class NewsTabRegressionTests(unittest.TestCase):
                      "SMALL": {"amount": 60000, "pnl": -30},   # huge position, tiny loss: must NOT beat BIG
                      "BIG": {"amount": 5000, "pnl": -400},     # -8 %, biggest $ loss
                      "BRK-B": {"amount": 1000, "pnl": -100}}   # symbol normalisation must still match
-        with tempfile.TemporaryDirectory() as tmp, patch.object(tb, "DATA_ROOT", Path(tmp)),              patch.object(tb, "_portfolio_news_holdings", return_value=holdings),              patch.object(tb, "_get_portfolio_holdings", return_value=positions):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tb, "DATA_ROOT", Path(tmp)),              patch.object(tb, "_portfolio_news_holdings", return_value=(holdings, {}, {})),              patch.object(tb, "_get_portfolio_holdings", return_value=positions):
             (Path(tmp)/"portfolio_news_v2.json").write_text(json.dumps(cache), encoding="utf-8")
             result = tb.get_portfolio_news()
         self.assertEqual([r["ticker"] for r in result["tickers"]], ["BIG", "BRK.B", "SMALL", "WIN"])
@@ -814,13 +814,158 @@ class NewsTabRegressionTests(unittest.TestCase):
         disk = {"data": [{"symbol": "ON", "type": "Stock"},
                  {"symbol": "NU", "type": "Stock", "name": "Nu"}]}
         with patch.object(tb, "_positions_cache", ram), patch.object(tb, "cache_read", return_value=disk):
-            self.assertEqual(tb._portfolio_news_holdings(), {"ON": "Onsemi", "NU": "Nu"})
+            self.assertEqual(tb._portfolio_news_holdings(), ({"ON": "Onsemi", "NU": "Nu"}, {}, {}))
+
+    def test_crypto_holdings_and_amounts_from_both_processed_accounts(self):
+        ram = {"1": {"data": [
+            {"symbol": " eth ", "type": "Crypto", "name": "Ethereum", "amount": 100, "pnl": -20},
+            {"symbol": "SOL", "type": "Stock", "name": "Sol Stock"},
+            {"symbol": "SPY", "type": "ETF"},
+        ]}}
+        disk = {"data": [
+            {"symbol": "ETH", "type": "Crypto", "amount": 50, "pnl": 5},
+            {"symbol": "SOL", "type": "Crypto", "name": "Solana", "amount": 100, "pnl": 10},
+            {"symbol": "BTC", "type": "CFD"},
+        ]}
+        with patch.object(tb, "_positions_cache", ram), patch.object(tb, "cache_read", return_value=disk):
+            stocks, crypto, totals = tb._portfolio_news_holdings()
+        self.assertEqual(stocks, {"SOL": "Sol Stock"})
+        self.assertEqual(crypto, {"ETH": "Ethereum", "SOL": "Solana"})
+        self.assertEqual(totals, {"ETH": {"amount": 150, "pnl": -15}, "SOL": {"amount": 100, "pnl": 10}})
+
+    def test_crypto_rss_parser_extracts_items_and_skips_bad_dates(self):
+        xml = b'''<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <item><title><![CDATA[Bitcoin & Ethereum update]]></title><link>https://example.com/1</link>
+        <pubDate>Sat, 05 Dec 2026 14:30:00 +0200</pubDate></item>
+  <item><title>Invalid date</title><link>https://example.com/2</link><pubDate>not a date</pubDate></item>
+  <item><title>Missing URL</title><pubDate>Sat, 05 Dec 2026 12:30:00 GMT</pubDate></item>
+</channel></rss>'''
+        self.assertEqual(tb._parse_crypto_news_rss(xml, "Decrypt"), [{
+            "title": "Bitcoin & Ethereum update", "url": "https://example.com/1", "source": "Decrypt",
+            "published": datetime(2026, 12, 5, 12, 30, tzinfo=timezone.utc).timestamp(),
+            "provider": "rss", "kind": "wire",
+        }])
+        with self.assertRaises(ValueError):
+            tb._parse_crypto_news_rss(b"<html/>", "Decrypt")
+
+    def test_crypto_matches_whole_names_and_aliases_or_uppercase_symbol_at_least_three_chars(self):
+        for title, symbol, name, expected in (
+            ("Updates for tHE gRaPh", "GRT", "The Graph", True),
+            ("The graphics update", "GRT", "The Graph", False),
+            ("GRT/USD gains", "GRT", "The Graph", True),
+            ("grt moves", "GRT", "The Graph", False),
+            ("grt moves", "GRT", "GRT", False),
+            ("AGRT jumps", "GRT", "The Graph", False),
+            ("OP jumps", "OP", "Optimism", False),
+            ("What is optimism?", "OP", "Optimism", True),
+            ("OP jumps", "OP", "OP", False),
+            ("iota launches", "MIOTA", "Miota", True),
+            ("iotas launches", "MIOTA", "Miota", False),
+            ("IOTAcoin launches", "MIOTA", "Miota", False),
+            ("tron launches", "TRX", "TRX", True),
+            ("Bitcoin rises", "BTC", "BTC", True),
+            ("ethereum rises", "ETH", "ETH", True),
+            ("sushi upgrades its exchange", "SUSHI", "Sushi", True),
+        ):
+            with self.subTest(title=title, symbol=symbol):
+                self.assertEqual(tb._crypto_news_matches(title, symbol, name), expected)
+
+    def test_crypto_feeds_fetch_once_and_yahoo_queries_names_without_related_filter(self):
+        from email.utils import formatdate
+        from unittest.mock import Mock
+
+        now = tb._time_module.time()
+        rss = f"""<rss><channel><item><title>Bitcoin and TRX update</title>
+        <link>https://example.com/shared</link><pubDate>{formatdate(now - 60, usegmt=True)}</pubDate>
+        </item></channel></rss>""".encode()
+
+        def fetch(url, **kwargs):
+            response = Mock()
+            if url == "https://cointelegraph.com/rss":
+                response.content = rss
+            elif url == "https://decrypt.co/feed":
+                response.content = b"<rss><channel/></rss>"
+            elif url == "https://query2.finance.yahoo.com/v1/finance/search":
+                response.json.return_value = {"news": [
+                    {"title": "Bitcoin and TRX update", "link": "https://example.com/shared",
+                     "providerPublishTime": int(now - 60), "relatedTickers": ["AMD"]},
+                    {"title": "A new development", "link": "https://example.com/yahoo",
+                     "providerPublishTime": now - 20, "relatedTickers": ["AMD"]},
+                    {"title": "Old update", "link": "https://example.com/old",
+                     "providerPublishTime": now - 8 * 86400},
+                    {"title": "Third update", "link": "https://example.com/third",
+                     "providerPublishTime": now - 30},
+                    {"title": "Fourth update", "link": "https://example.com/fourth",
+                     "providerPublishTime": now - 300},
+                ] if kwargs["params"]["q"] == "Bitcoin" else []}
+            else:
+                self.fail(f"Unexpected provider {url}")
+            return response
+
+        holdings = ({"AMD": "AMD"}, {"BTC": "Bitcoin", "TRX": "TRON"},
+                    {"BTC": {"amount": 300, "pnl": 0}, "TRX": {"amount": 200, "pnl": -10}})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tb, "DATA_ROOT", Path(tmp)), \
+             patch.object(tb, "_portfolio_news_holdings", return_value=holdings), \
+             patch.object(tb, "_get_portfolio_holdings", return_value={"AMD": {"amount": 50, "pnl": 5}}), \
+             patch.object(tb, "_fetch_portfolio_ticker_news", return_value=([self.item("AMD news", now-5)], None)) as stock, \
+             patch.object(tb.requests, "get", side_effect=fetch) as get:
+            cold = tb.get_portfolio_news()
+            warm = tb.get_portfolio_news()
+        stock.assert_called_once_with("AMD")
+        self.assertEqual(get.call_count, 3)
+        calls_by_url = [call.args[0] for call in get.call_args_list]
+        self.assertEqual(calls_by_url.count("https://cointelegraph.com/rss"), 1)
+        self.assertEqual(calls_by_url.count("https://decrypt.co/feed"), 1)
+        # Yahoo by name only for unambiguous coins ("TRON" returned the Tron Inc. stock).
+        self.assertCountEqual([call.kwargs["params"]["q"] for call in get.call_args_list if "params" in call.kwargs],
+                              ["Bitcoin"])
+        for payload in (cold, warm):
+            trx, btc, amd = payload["tickers"]
+            self.assertEqual([row["ticker"] for row in (trx, btc, amd)], ["TRX", "BTC", "AMD"])
+            self.assertEqual([row["asset_type"] for row in (trx, btc, amd)], ["crypto", "crypto", "stock"])
+            self.assertEqual((trx["amount"], trx["pnl"], trx["pnl_pct"]), (200, -10, -5))
+            self.assertEqual([item["url"] for item in btc["items"]],
+                             ["https://example.com/yahoo", "https://example.com/third", "https://example.com/shared"])
+            self.assertEqual(btc["items"][-1]["source"], "Cointelegraph")
+
+    def test_crypto_failed_sources_keep_last_good_items_and_retry_independently(self):
+        now = tb._time_module.time()
+        cached_rss = {**self.item("Bitcoin update", now - 100, source="Cointelegraph"), "provider": "rss"}
+        cached_yahoo = {**self.item("Yahoo Bitcoin update", now - 60), "provider": "yahoo",
+                        "url": "https://example.com/yahoo"}
+        saved = {"_crypto": {
+            "rss": {"Cointelegraph": {"items": [cached_rss], "ts": now - 21601, "error": None},
+                    "Decrypt": {"items": [], "ts": now, "error": None}},
+            "yahoo": {"BTC": {"items": [cached_yahoo], "ts": now - 21601, "error": None}},
+        }}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tb, "DATA_ROOT", Path(tmp)), \
+             patch.object(tb, "_portfolio_news_holdings", return_value=({}, {"BTC": "Bitcoin"}, {})), \
+             patch.object(tb, "_get_portfolio_holdings", return_value={}), \
+             patch.object(tb._time_module, "time", return_value=now) as clock, \
+             patch.object(tb.requests, "get", side_effect=tb.requests.Timeout) as get:
+            path = Path(tmp) / "portfolio_news_v2.json"
+            path.write_text(json.dumps(saved), encoding="utf-8")
+            for timestamp in (now, now + 3599):
+                clock.return_value = timestamp
+                result = tb.get_portfolio_news()
+                self.assertEqual([item["title"] for item in result["tickers"][0]["items"]],
+                                 ["Yahoo Bitcoin update", "Bitcoin update"])
+                self.assertEqual(result["errors"], 2)
+            self.assertEqual(get.call_count, 2)
+            clock.return_value = now + 3600
+            tb.get_portfolio_news()
+            self.assertEqual(get.call_count, 4)
+            self.assertNotIn("https://decrypt.co/feed", [call.args[0] for call in get.call_args_list])
+            persisted = json.loads(path.read_text(encoding="utf-8"))["_crypto"]
+        self.assertEqual(persisted["rss"]["Cointelegraph"]["items"], [cached_rss])
+        self.assertEqual(persisted["yahoo"]["BTC"]["items"], [cached_yahoo])
 
     def test_failed_refresh_retains_last_good_items_and_uses_error_retry_window(self):
         now = tb._time_module.time()
         old = self.item("Still useful", now-300)
         with tempfile.TemporaryDirectory() as tmp, patch.object(tb, "DATA_ROOT", Path(tmp)), \
-             patch.object(tb, "_portfolio_news_holdings", return_value={"ON": "Onsemi"}), \
+             patch.object(tb, "_portfolio_news_holdings", return_value=({"ON": "Onsemi"}, {}, {})), \
              patch.object(tb, "_get_portfolio_holdings", return_value={}), \
              patch.object(tb, "_fetch_portfolio_ticker_news", return_value=([], "offline")) as fetch:
             path = Path(tmp)/"portfolio_news_v2.json"
@@ -836,7 +981,7 @@ class NewsTabRegressionTests(unittest.TestCase):
     def test_cache_refresh_uses_atomic_writer(self):
         now = tb._time_module.time()
         with tempfile.TemporaryDirectory() as tmp, patch.object(tb, "DATA_ROOT", Path(tmp)), \
-             patch.object(tb, "_portfolio_news_holdings", return_value={"ON": "Onsemi"}), \
+             patch.object(tb, "_portfolio_news_holdings", return_value=({"ON": "Onsemi"}, {}, {})), \
              patch.object(tb, "_get_portfolio_holdings", return_value={}), \
              patch.object(tb, "_fetch_portfolio_ticker_news", return_value=([self.item("fresh", now-10)], None)), \
              patch.object(tb, "_atomic_write_json", wraps=tb._atomic_write_json) as atomic_write:
@@ -849,7 +994,7 @@ class NewsTabRegressionTests(unittest.TestCase):
     def test_endpoint_does_not_call_etoro_proxy(self):
         now = tb._time_module.time()
         with tempfile.TemporaryDirectory() as tmp, patch.object(tb, "DATA_ROOT", Path(tmp)), \
-             patch.object(tb, "_portfolio_news_holdings", return_value={"ON": "Onsemi"}), \
+             patch.object(tb, "_portfolio_news_holdings", return_value=({"ON": "Onsemi"}, {}, {})), \
              patch.object(tb, "_get_portfolio_holdings", return_value={}), \
              patch.object(tb.ETORO_PROXY_SESSION, "get", side_effect=AssertionError("endpoint must not use eToro")) as proxy_get:
             (Path(tmp)/"portfolio_news_v2.json").write_text(json.dumps({"ON": {"ts": now, "items": [self.item("Fresh", now-1)], "error": None}}), encoding="utf-8")

@@ -7007,6 +7007,7 @@ html[data-variant="glass"] body[data-main-tab] .verdict-toolbar {
 .newsfeed-pnl.loss { color: var(--down); }
 .newsfeed-pnl.profit { color: var(--up); }
 .newsfeed-ticker span { color: var(--muted); font-size: 12px; }
+.newsfeed-ticker .newsfeed-crypto-label { margin-inline-start: 6px; font-size: 10px; font-weight: 500; }
 .newsfeed-item { margin: 0 0 10px; line-height: 1.45; }
 .newsfeed-item a { color: var(--text); }
 .newsfeed-meta { display: inline-block; margin-left: 8px; color: var(--muted); font-size: 11px; }

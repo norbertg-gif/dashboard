@@ -16,6 +16,8 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 _executor = ThreadPoolExecutor(max_workers=2)
 from pathlib import Path
 from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 from fastapi import FastAPI, Query, HTTPException, Request, Header
 from fastapi.middleware.cors import CORSMiddleware
@@ -11620,7 +11622,7 @@ def _heatmap_change(change: tuple[float, float] | None) -> float | None:
     return round(float(change[0]), 2) if change is not None else None
 
 
-# Portfolio news uses its own aggregated Yahoo/Finnhub feed and cache.
+# Portfolio news has a shared refresh budget and cache for stocks and crypto.
 _portfolio_news_lock = threading.Lock()
 # Studený beh nesmie držať Prehľad minúty. Yahoo z Render IP nie je overený —
 # ak by visel, 50 titulov × 2 zdroje × timeout / 4 vlákna by bolo 1–3 minúty
@@ -11628,6 +11630,15 @@ _portfolio_news_lock = threading.Lock()
 # a dobehne pri ďalšom otvorení; už uložené správy sa ukážu hneď.
 PORTFOLIO_NEWS_HTTP_TIMEOUT = 5
 PORTFOLIO_NEWS_BATCH_BUDGET_S = 25
+CRYPTO_NEWS_RSS_FEEDS = {
+    "Cointelegraph": "https://cointelegraph.com/rss",
+    "Decrypt": "https://decrypt.co/feed",
+}
+CRYPTO_NEWS_ALIASES = {"MIOTA": "IOTA", "TRX": "Tron", "BTC": "Bitcoin", "ETH": "Ethereum"}
+# Yahoo search by name only for unambiguous coin names. Measured 2026-12-06: "Sushi"
+# returned Kura Sushi, "Midnight" a mining firm, "Celestia" Hain Celestial, "TRON"
+# the Tron Inc. stock; Curve/Optimism/The Graph/ApeCoin/Algorand returned nothing.
+CRYPTO_NEWS_YAHOO_SYMBOLS = {"BTC", "ETH", "SOL"}
 
 
 NEWS_COMMENTARY_SOURCES = frozenset({
@@ -11808,6 +11819,17 @@ def _parse_finviz_insiders_csv(text, today):
             "recent": recent, "transactions_2y": [], "avg_buy_price_2y": None, "current_vs_avg_buy_pct": None}
 
 
+def _fetch_yahoo_news_rows(query, limit):
+    response = requests.get("https://query2.finance.yahoo.com/v1/finance/search",
+        params={"q": query, "quotesCount": 0, "newsCount": 10 if limit <= 3 else 30,
+                "enableFuzzyQuery": "false"}, headers=YF_HEADERS, timeout=PORTFOLIO_NEWS_HTTP_TIMEOUT)
+    response.raise_for_status()
+    rows = response.json().get("news", [])
+    if not isinstance(rows, list):
+        raise ValueError("Invalid news response")
+    return rows
+
+
 def _fetch_portfolio_ticker_news(sym, limit=3):
     """Yahoo search then Finnhub, returning normalized items and safe errors."""
     now = _time_module.time()
@@ -11829,19 +11851,16 @@ def _fetch_portfolio_ticker_news(sym, limit=3):
             break
         try:
             if provider == "yahoo":
-                response = requests.get("https://query2.finance.yahoo.com/v1/finance/search",
-                    params={"q": lookup_sym, "quotesCount": 0, "newsCount": 10 if limit <= 3 else 30,
-                            "enableFuzzyQuery": "false"}, headers=YF_HEADERS, timeout=PORTFOLIO_NEWS_HTTP_TIMEOUT)
+                rows = _fetch_yahoo_news_rows(lookup_sym, limit)
             else:
                 today = datetime.fromtimestamp(now, timezone.utc).date()
                 response = requests.get("https://finnhub.io/api/v1/company-news",
                     params={"symbol": lookup_sym, "from": str(today - timedelta(days=7)),
                             "to": str(today), "token": key}, timeout=PORTFOLIO_NEWS_HTTP_TIMEOUT)
-            response.raise_for_status()
-            payload = response.json()
-            rows = payload.get("news", []) if provider == "yahoo" else payload
-            if not isinstance(rows, list):
-                raise ValueError("Invalid news response")
+                response.raise_for_status()
+                rows = response.json()
+                if not isinstance(rows, list):
+                    raise ValueError("Invalid news response")
             for row in rows:
                 if not isinstance(row, dict):
                     continue
@@ -11861,16 +11880,98 @@ def _fetch_portfolio_ticker_news(sym, limit=3):
     return _select_ticker_news(sym, normalized, now, limit), "; ".join(errors) or None
 
 
+def _crypto_news_item(title, url, source, published, provider):
+    title = str(title or "").strip()
+    url = str(url or "").strip()
+    if (not title or not url.startswith(("https://", "http://"))
+            or not isinstance(published, (int, float)) or not math.isfinite(published)):
+        return None
+    return {"title": title, "url": url, "source": source, "published": published,
+            "provider": provider, "kind": _news_kind(source, title)}
+
+
+def _parse_crypto_news_rss(content, source):
+    channel = ElementTree.fromstring(content).find("channel")
+    if channel is None:
+        raise ValueError("Missing RSS channel")
+    items = []
+    rows = channel.findall("item")
+    for row in rows:
+        try:
+            published = parsedate_to_datetime(row.findtext("pubDate", ""))
+            if published.tzinfo is None:
+                published = published.replace(tzinfo=timezone.utc)
+            timestamp = published.timestamp()
+        except (ValueError, TypeError, OverflowError, OSError):
+            continue
+        item = _crypto_news_item(row.findtext("title"), row.findtext("link"), source, timestamp, "rss")
+        if item:
+            items.append(item)
+    if rows and not items:
+        raise ValueError("Invalid RSS items")
+    return items
+
+
+def _fetch_crypto_news_rss(source, url):
+    response = requests.get(url, headers=YF_HEADERS, timeout=PORTFOLIO_NEWS_HTTP_TIMEOUT)
+    response.raise_for_status()
+    return _parse_crypto_news_rss(response.content, source), None
+
+
+def _fetch_crypto_yahoo_news(name):
+    items = []
+    for row in _fetch_yahoo_news_rows(name, 3):
+        if isinstance(row, dict):
+            item = _crypto_news_item(row.get("title"), row.get("link"), row.get("publisher") or "",
+                                     row.get("providerPublishTime"), "yahoo")
+            if item:
+                items.append(item)
+    return items, None
+
+
+def _crypto_news_matches(title, symbol, name):
+    def contains(term, flags=0):
+        return bool(term and re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", title, flags))
+
+    alias = CRYPTO_NEWS_ALIASES.get(symbol)
+    return ((name != symbol and contains(name, re.I))
+            or contains(alias, re.I)
+            or (len(symbol) >= 3 and contains(symbol)))
+
+
+def _select_crypto_news(items, now):
+    by_url = {}
+    for item in items:
+        published = item["published"]
+        if now - PORTFOLIO_NEWS_MAX_AGE_S <= published <= now + 300:
+            previous = by_url.get(item["url"])
+            if previous is None or published > previous["published"]:
+                by_url[item["url"]] = item
+    return _recent_cached_news(list(by_url.values()), now)
+
+
+def _portfolio_news_due(entries, key, now):
+    entry = entries.get(key)
+    return entry is None or now - entry.get("ts", 0) >= (3600 if entry.get("error") else 21600)
+
+
 def _portfolio_news_holdings():
-    """Read processed snapshots only, across both accounts; exclude ETFs."""
-    holdings = {}
+    """Read both processed accounts. Crypto amounts and P/L are local to news."""
+    stocks, crypto, crypto_positions = {}, {}, {}
     for account in ("1", "2"):
         cached = _positions_cache.get(account) or cache_read(_portfolio_disk_path(account)) or {}
         for pos in cached.get("data", []):
             sym = str(pos.get("symbol") or "").strip().upper()
             if pos.get("type") == "Stock" and sym:
-                holdings.setdefault(sym, pos.get("name") or sym)
-    return holdings
+                stocks.setdefault(sym, pos.get("name") or sym)
+            elif pos.get("type") == "Crypto" and sym:
+                name = str(pos.get("name") or "").strip()
+                if sym not in crypto or crypto[sym] == sym:
+                    crypto[sym] = name if name and name != sym else CRYPTO_NEWS_ALIASES.get(sym, sym)
+                totals = crypto_positions.setdefault(sym, {"amount": 0.0, "pnl": 0.0})
+                for field in totals:
+                    totals[field] += float(_num_or_none(pos.get(field)) or 0)
+    return stocks, crypto, crypto_positions
 
 
 _TICKER_NEWS_CACHE: dict[str, tuple[float, dict]] = {}
@@ -12224,7 +12325,7 @@ def _portfolio_news_title_translations(headlines: list[str]) -> tuple[dict[str, 
 
 @app.get("/api/news/portfolio")
 def get_portfolio_news():
-    holdings = _portfolio_news_holdings()
+    stocks, crypto, crypto_positions = _portfolio_news_holdings()
     positions = _get_portfolio_holdings()
     with _portfolio_news_lock:
         path = DATA_ROOT / "portfolio_news_v2.json"
@@ -12235,42 +12336,69 @@ def get_portfolio_news():
         except (OSError, ValueError):
             cache = {}
         now = _time_module.time()
-        due = [sym for sym in holdings if sym not in cache or
-               now - cache[sym].get("ts", 0) >= (3600 if cache[sym].get("error") else 21600)]
-        finished = set()
-        if due:
+        crypto_cache = cache.get("_crypto") or {}
+        rss_cache = crypto_cache.get("rss") or {}
+        yahoo_cache = crypto_cache.get("yahoo") or {}
+        jobs = [(cache, sym, _fetch_portfolio_ticker_news, (_normalize_news_symbol(sym),))
+                for sym in stocks if _portfolio_news_due(cache, sym, now)]
+        if crypto:
+            jobs.extend((rss_cache, source, _fetch_crypto_news_rss, (source, url))
+                        for source, url in CRYPTO_NEWS_RSS_FEEDS.items() if _portfolio_news_due(rss_cache, source, now))
+            jobs.extend((yahoo_cache, sym, _fetch_crypto_yahoo_news, (name,))
+                        for sym, name in crypto.items()
+                        if sym in CRYPTO_NEWS_YAHOO_SYMBOLS and _portfolio_news_due(yahoo_cache, sym, now))
+        if jobs:
             pool = ThreadPoolExecutor(max_workers=4)
-            futures = {pool.submit(_fetch_portfolio_ticker_news, _normalize_news_symbol(sym)): sym for sym in due}
+            futures = {pool.submit(fetch, *args): (entries, key) for entries, key, fetch, args in jobs}
             done, _ = wait(futures, timeout=PORTFOLIO_NEWS_BATCH_BUDGET_S)
             pool.shutdown(wait=False, cancel_futures=True)
             for future in done:
-                sym = futures[future]
-                finished.add(sym)
+                entries, key = futures[future]
                 try:
                     items, error = future.result()
                 except Exception as exc:
                     items, error = [], type(exc).__name__
-                previous = cache.get(sym, {}).get("items", [])
-                cache[sym] = {"ts": _time_module.time(), "items": previous if error else items, "error": error}
-            if finished:
+                previous = entries.get(key, {}).get("items", [])
+                entries[key] = {"ts": _time_module.time(), "items": previous if error else items, "error": error}
+            if done:
+                if crypto:
+                    cache["_crypto"] = {"rss": rss_cache, "yahoo": yahoo_cache}
                 _atomic_write_json(path, cache)
         rows, without_news, errors = [], [], 0
-        for sym, name in holdings.items():
-            entry = cache.get(sym, {})
-            errors += int(bool(entry.get("error")))
-            items = _recent_cached_news(entry.get("items", []), now)
-            if items:
-                rows.append({"ticker": sym, "name": name, "has_wire": any(i["kind"] == "wire" for i in items), "items": items})
-            else:
-                without_news.append(sym)
+        rss_items = []
+        if crypto:
+            for source in CRYPTO_NEWS_RSS_FEEDS:
+                entry = rss_cache.get(source, {})
+                errors += int(bool(entry.get("error")))
+                rss_items.extend(entry.get("items", []))
+        for asset_type, holdings, entries in (("stock", stocks, cache), ("crypto", crypto, yahoo_cache)):
+            for sym, name in holdings.items():
+                entry = entries.get(sym, {})
+                errors += int(bool(entry.get("error")))
+                items = entry.get("items", [])
+                if asset_type == "crypto":
+                    matched = [item for item in rss_items if _crypto_news_matches(item["title"], sym, name)]
+                    items = _select_crypto_news(matched + items, now)
+                else:
+                    items = _recent_cached_news(items, now)
+                if items:
+                    rows.append({"ticker": sym, "name": name, "asset_type": asset_type,
+                                 "has_wire": any(i["kind"] == "wire" for i in items), "items": items})
+                else:
+                    without_news.append(sym)
+        def position_key(asset_type, symbol):
+            return (asset_type, _normalize_news_symbol(symbol) if asset_type == "stock" else symbol)
+
         amounts, pnls = {}, {}
-        for symbol, holding in positions.items():
-            normalized = _normalize_news_symbol(symbol)
-            holding = holding or {}
-            amounts[normalized] = amounts.get(normalized, 0.0) + float(holding.get("amount", 0) or 0)
-            pnls[normalized] = pnls.get(normalized, 0.0) + float(holding.get("pnl", 0) or 0)
+        for asset_type, positions_by_symbol in (("stock", positions), ("crypto", crypto_positions)):
+            for symbol, holding in positions_by_symbol.items():
+                key = position_key(asset_type, symbol)
+                holding = holding or {}
+                amounts[key] = amounts.get(key, 0.0) + float(holding.get("amount", 0) or 0)
+                pnls[key] = pnls.get(key, 0.0) + float(holding.get("pnl", 0) or 0)
+
         for row in rows:
-            key = _normalize_news_symbol(row["ticker"])
+            key = position_key(row["asset_type"], row["ticker"])
             amount, pnl = amounts.get(key, 0.0), pnls.get(key, 0.0)
             row["pnl"] = round(pnl, 2)
             row["pnl_pct"] = round(pnl / amount * 100, 2) if amount else None
@@ -12281,7 +12409,7 @@ def get_portfolio_news():
             0 if row["pnl"] < 0 else 1,
             row["pnl"] if row["pnl"] < 0 else 0.0,
             not row["has_wire"],
-            -amounts.get(_normalize_news_symbol(row["ticker"]), 0.0),
+            -amounts.get(position_key(row["asset_type"], row["ticker"]), 0.0),
             row["name"].casefold()))
         wire_count = sum(bool(row["has_wire"]) for row in rows)
     titles = [title for row in rows for item in row["items"]

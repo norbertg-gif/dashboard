@@ -233,8 +233,9 @@ function newsfeedRender(data, stale = false) {
     if (commentary.length) extra = `<details class="newsfeed-commentary"><summary>\u010fal\u0161ie (${commentary.length})</summary>${commentary.map(i => newsfeedItemHtml(i, row.ticker)).join('')}</details>`;
     const newCount = (row.items || []).filter(i => _newsNewKeys.has(newsItemKey(i))).length;
     const newBadge = newCount ? `<span class="news-new-count" title="Nové od poslednej návštevy">${newsNewLabel(newCount)}</span>` : '';
+    const cryptoLabel = row.asset_type === 'crypto' ? ' <span class="newsfeed-crypto-label">Krypto</span>' : '';
     return `<section class="newsfeed-row" data-ticker="${escHtml(String(row.ticker || '').toUpperCase())}" data-name="${escHtml(String(row.name || '').toUpperCase())}">
-      <a class="btn mini newsfeed-ticker ticker-link" ${tickerLinkAttrs(row.ticker)} title="${escHtml(row.name || row.ticker)}"><strong>${escHtml(row.ticker)}</strong><span>${escHtml(row.name || row.ticker)}</span>${newsfeedPnlHtml(row)}${newBadge}</a>
+      <a class="btn mini newsfeed-ticker ticker-link" ${tickerLinkAttrs(row.ticker)} title="${escHtml(row.name || row.ticker)}"><strong>${escHtml(row.ticker)}${cryptoLabel}</strong><span>${escHtml(row.name || row.ticker)}</span>${newsfeedPnlHtml(row)}${newBadge}</a>
       <div>${wire.map(i => newsfeedItemHtml(i, row.ticker)).join('')}${extra}</div>
     </section>`;
   }).join('');
