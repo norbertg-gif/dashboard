@@ -7178,3 +7178,100 @@ body.light-mode .port-table td.port-ticker-tag {
 .news-flag.risk { color:#f97316; background:rgba(249,115,22,.12); }
 .news-flag.good { color:var(--up); }
 .news-flag.bad { color:var(--down); }
+
+/* Juice Graphite — opt-in preview for Grafy only.
+   Keep chart canvas options, panel sizes, scroll owners and indicator state intact.
+   The unchecked switch and light mode deliberately retain the existing theme. */
+#graphite-charts-toggle { accent-color: #20bfa0; }
+.graphite-charts-switch {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  font-size: 12px; color: var(--text); cursor: pointer;
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) {
+  --bg: #101216;
+  --bg-card: #171a20;
+  --bg-input: #20242b;
+  --bg2: #1b1f26;
+  --border: #343b45;
+  --border-focus: #20bfa0;
+  --text: #e4e8ef;
+  --muted: #a0aab9;
+  --muted2: #8993a3;
+  --muted3: #697481;
+  --accent: #20bfa0;
+  --accent-soft: rgba(32,191,160,.13);
+  --accent-ink: #081b17;
+  --accent-grad: #20bfa0;
+  --accent-grad-ink: #081b17;
+  --up: #36c98e;
+  --up-soft: rgba(54,201,142,.12);
+  --down: #ef646c;
+  --down-soft: rgba(239,100,108,.12);
+  --yellow: #e5b953;
+  --yellow-soft: rgba(229,185,83,.12);
+  --radius-sm: 4px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+  --shadow: none;
+  --shadow-lg: none;
+  --shadow-glow: none;
+  --glass-fill: var(--bg-card);
+  --toolbar-surface: #171a20;
+  --rail-surface: #13161c;
+  --nav-active-surface: #223b37;
+  --watchlist-row-line: #252a32;
+  --green: var(--up);
+  --red: var(--down);
+  --bear: var(--down);
+  --blue: var(--accent);
+  --blue-dim: var(--accent-soft);
+  --bg3: var(--bg-input);
+  --border2: var(--border);
+  --ind-ema: var(--purple);
+  --ind-ema-soft: var(--purple-soft);
+  --ind-ichi: var(--teal);
+  --ind-ichi-soft: var(--teal-soft);
+  --ind-rsi: var(--yellow);
+  --ind-rsi-soft: var(--yellow-soft);
+  --ind-adx: var(--orange);
+  --ind-adx-soft: var(--orange-soft);
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-tabs .main-tab.active {
+  color: var(--text); background: var(--nav-active-surface); border-color: var(--accent);
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #toolbar .tb-label {
+  font-size: 10px; color: var(--muted);
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #toolbar .btn.primary {
+  color: var(--accent-ink); background: var(--accent); border-color: var(--accent);
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #grid {
+  gap: 8px; padding: 8px;
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #grid .panel {
+  background: var(--bg-card); border-radius: 4px; box-shadow: none;
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #grid .panel.focused {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #grid :is(.p-controls,.p-inds,.p-info) {
+  background: var(--bg-card); padding: 5px 8px; gap: 5px;
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #grid .p-sym {
+  color: var(--text); background: var(--bg-input); border-radius: 4px;
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #grid .panel.focused .p-sym {
+  color: var(--accent);
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #grid .p-price {
+  font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #grid .p-name {
+  color: var(--muted);
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #grid :is(.p-chart,.p-sub) {
+  background: #17191c; /* matches existing Lightweight Charts canvas */
+}
+html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #sidebar .sb-item.active-panel-ticker {
+  background: var(--accent-soft); border-left-color: var(--accent) !important;
+}
