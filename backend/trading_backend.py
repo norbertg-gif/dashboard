@@ -11639,6 +11639,9 @@ CRYPTO_NEWS_ALIASES = {"MIOTA": "IOTA", "TRX": "Tron", "BTC": "Bitcoin", "ETH": 
 # returned Kura Sushi, "Midnight" a mining firm, "Celestia" Hain Celestial, "TRON"
 # the Tron Inc. stock; Curve/Optimism/The Graph/ApeCoin/Algorand returned nothing.
 CRYPTO_NEWS_YAHOO_SYMBOLS = {"BTC", "ETH", "SOL"}
+# eToro names that are common words: "Curve" matched "elliptic curve cryptography"
+# in production (2026-12-06). Match the project's full name instead.
+CRYPTO_NEWS_NAME_OVERRIDES = {"CRV": "Curve Finance", "NIGHT": "Midnight Network"}
 
 
 NEWS_COMMENTARY_SOURCES = frozenset({
@@ -11967,7 +11970,8 @@ def _portfolio_news_holdings():
             elif pos.get("type") == "Crypto" and sym:
                 name = str(pos.get("name") or "").strip()
                 if sym not in crypto or crypto[sym] == sym:
-                    crypto[sym] = name if name and name != sym else CRYPTO_NEWS_ALIASES.get(sym, sym)
+                    crypto[sym] = (CRYPTO_NEWS_NAME_OVERRIDES.get(sym)
+                                   or (name if name and name != sym else CRYPTO_NEWS_ALIASES.get(sym, sym)))
                 totals = crypto_positions.setdefault(sym, {"amount": 0.0, "pnl": 0.0})
                 for field in totals:
                     totals[field] += float(_num_or_none(pos.get(field)) or 0)

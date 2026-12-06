@@ -852,6 +852,10 @@ class NewsTabRegressionTests(unittest.TestCase):
     def test_crypto_matches_whole_names_and_aliases_or_uppercase_symbol_at_least_three_chars(self):
         for title, symbol, name, expected in (
             ("Updates for tHE gRaPh", "GRT", "The Graph", True),
+            # Production false positive 2026-12-06: name override replaces eToro's "Curve".
+            ("Google to block elliptic curve certificates", "CRV",
+             tb.CRYPTO_NEWS_NAME_OVERRIDES["CRV"], False),
+            ("Curve Finance pool drained", "CRV", tb.CRYPTO_NEWS_NAME_OVERRIDES["CRV"], True),
             ("The graphics update", "GRT", "The Graph", False),
             ("GRT/USD gains", "GRT", "The Graph", True),
             ("grt moves", "GRT", "The Graph", False),
