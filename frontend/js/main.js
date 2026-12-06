@@ -93,6 +93,14 @@ function submitTickerPalette(event) {
   isLightMode = localStorage.getItem('td_theme') === 'light';
   applyTheme();
   applyUiMode();
+  // Graphite vzhľad (čisto CSS cez :has na checkboxe) — stav prežije reload.
+  const graphiteToggle = document.getElementById('graphite-charts-toggle');
+  if (graphiteToggle) {
+    graphiteToggle.checked = localStorage.getItem('td_graphite') === '1';
+    graphiteToggle.addEventListener('change', () => {
+      localStorage.setItem('td_graphite', graphiteToggle.checked ? '1' : '0');
+    });
+  }
   // Košík grafov prežíva reload — lišta sa musí obnoviť pri štarte, inak by
   // vyklikané tickery ostali v localStorage bez viditeľného spôsobu, ako ich
   // otvoriť alebo vyčistiť.
