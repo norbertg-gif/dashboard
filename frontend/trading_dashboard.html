@@ -10,7 +10,7 @@
 <link rel="icon" type="image/png" href="/lizard-icon.png?v=20260703-lizard2">
 <script src="https://unpkg.com/lightweight-charts@5.2.0/dist/lightweight-charts.standalone.production.js"></script>
 
-<link rel="stylesheet" href="/dashboard.css?v=20261205-145524">
+<link rel="stylesheet" href="/dashboard.css?v=20261206-graphite-charts">
 </head>
 <body data-main-tab="home">
 
@@ -51,6 +51,13 @@
 
 <!-- HEADER — riadok 2: workspace lišta so segmentovanými skupinami -->
 <div id="toolbar">
+  <div class="tb-group">
+    <span class="tb-label">Vzhľad</span>
+    <label class="graphite-charts-switch" title="Skúšobný Graphite vzhľad grafov (tmavý režim); vypnutím obnovíš pôvodný dizajn">
+      <input type="checkbox" id="graphite-charts-toggle" autocomplete="off"> Graphite
+    </label>
+  </div>
+  <div class="tb-sep"></div>
   <div class="tb-group">
     <span class="tb-label">Workspace</span>
     <div class="tb-items" id="preset-bar">
