@@ -10,7 +10,7 @@
 <link rel="icon" type="image/png" href="/lizard-icon.png?v=20260703-lizard2">
 <script src="https://unpkg.com/lightweight-charts@5.2.0/dist/lightweight-charts.standalone.production.js"></script>
 
-<link rel="stylesheet" href="/dashboard.css?v=20261206-graphite-charts">
+<link rel="stylesheet" href="/dashboard.css?v=20261206-graphite-all">
 </head>
 <body data-main-tab="home">
 
@@ -40,6 +40,9 @@
     <div id="hdr-status">—</div>
   </div>
   <div id="hdr-right">
+    <label class="graphite-charts-switch" title="Graphite — vzhľad celého dashboardu v tmavom režime; vypnutím obnovíš pôvodný dizajn">
+      <input type="checkbox" id="graphite-charts-toggle" autocomplete="off"> Graphite
+    </label>
     <div id="ws-status" title="eToro WebSocket — live ceny" style="display:inline-flex;align-items:center;gap:5px;font-size:10px;color:var(--muted);"><span id="ws-status-dot" style="width:8px;height:8px;border-radius:50%;background:var(--muted2);display:inline-block;"></span><span id="ws-status-txt">WS</span></div>
     <button id="settings-btn" onclick="openSettingsModal()" title="Nastavenia prahov (DCA, Pozornosť, earnings)" style="background:transparent;border:1px solid var(--border2);color:var(--muted);width:30px;height:28px;border-radius:var(--radius-sm);cursor:pointer;font-size:14px;display:inline-flex;align-items:center;justify-content:center;">⚙</button>
     <button id="theme-toggle-btn" onclick="toggleTheme()" title="Dark / Light mode" style="background:transparent;border:1px solid var(--border2);color:var(--muted);width:30px;height:28px;border-radius:var(--radius-sm);cursor:pointer;font-size:14px;display:inline-flex;align-items:center;justify-content:center;">🌙</button>
@@ -51,13 +54,6 @@
 
 <!-- HEADER — riadok 2: workspace lišta so segmentovanými skupinami -->
 <div id="toolbar">
-  <div class="tb-group">
-    <span class="tb-label">Vzhľad</span>
-    <label class="graphite-charts-switch" title="Skúšobný Graphite vzhľad grafov (tmavý režim); vypnutím obnovíš pôvodný dizajn">
-      <input type="checkbox" id="graphite-charts-toggle" autocomplete="off"> Graphite
-    </label>
-  </div>
-  <div class="tb-sep"></div>
   <div class="tb-group">
     <span class="tb-label">Workspace</span>
     <div class="tb-items" id="preset-bar">

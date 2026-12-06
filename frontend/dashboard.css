@@ -7179,15 +7179,16 @@ body.light-mode .port-table td.port-ticker-tag {
 .news-flag.good { color:var(--up); }
 .news-flag.bad { color:var(--down); }
 
-/* Juice Graphite — opt-in preview for Grafy only.
+/* Juice Graphite — opt-in appearance for all sections.
    Keep chart canvas options, panel sizes, scroll owners and indicator state intact.
    The unchecked switch and light mode deliberately retain the existing theme. */
 #graphite-charts-toggle { accent-color: #20bfa0; }
 .graphite-charts-switch {
   display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
   font-size: 12px; color: var(--text); cursor: pointer;
+  grid-column: 1 / -1; padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);
 }
-html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) {
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) {
   --bg: #101216;
   --bg-card: #171a20;
   --bg-input: #20242b;
@@ -7236,7 +7237,7 @@ html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#gr
   --ind-adx: var(--orange);
   --ind-adx-soft: var(--orange-soft);
 }
-html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-tabs .main-tab.active {
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-tabs .main-tab.active {
   color: var(--text); background: var(--nav-active-surface); border-color: var(--accent);
 }
 html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #toolbar .tb-label {
@@ -7272,6 +7273,123 @@ html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#gr
 html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #grid :is(.p-chart,.p-sub) {
   background: #17191c; /* matches existing Lightweight Charts canvas */
 }
-html[data-variant="glass"] body[data-main-tab="charts"]:not(.light-mode):has(#graphite-charts-toggle:checked) #sidebar .sb-item.active-panel-ticker {
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #sidebar .sb-item.active-panel-ticker {
   background: var(--accent-soft); border-left-color: var(--accent) !important;
+}
+
+/* Graphite section surfaces — layout and data controls remain owned by each view. */
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) .graphite-charts-switch {
+  background: var(--accent-soft); border-color: var(--accent); color: var(--text);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) :is(.tool-panel,.port-panel,.home-card,.home-kpi-item,.tool-kpi,.port-sum-item) {
+  border-radius: 4px; box-shadow: none;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) :is(.tool-toolbar,.port-toolbar,.verdict-toolbar,#predictiveTab .controls) {
+  background: var(--toolbar-surface); border-bottom: 1px solid var(--border);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) :is(.tool-table,.port-table) th {
+  background: var(--bg-input); color: var(--muted); font-weight: 700; letter-spacing: .025em;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) :is(.tool-table,.port-table) td {
+  font-variant-numeric: tabular-nums;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) :is(.tool-table,.port-table) tr:hover td {
+  background: var(--bg-input);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) :is(.tool-kpi,.port-sum-item,.home-kpi-item) {
+  border: 1px solid var(--border); background: var(--bg-card);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) :is(.tool-kpi-val,.port-sum-val,.home-kpi-val) {
+  font-variant-numeric: tabular-nums;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-home :is(.home-today,#home-details) {
+  max-width: 1440px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-home .home-today {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); gap: 12px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-home .home-today > :not(.home-today-card) {
+  grid-column: 1 / -1;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-home .home-today h1 {
+  margin: 0; font-size: clamp(24px,3vw,32px);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-home .home-today-numbers {
+  border: 1px solid var(--border); background: var(--bg-card); padding: 14px; border-radius: 4px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-home .home-today-stamp {
+  margin: 0;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-home .home-today-card {
+  margin: 0; min-width: 0; border-radius: 4px; padding: 14px; overflow-wrap: anywhere;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-home .home-today-card h2 {
+  letter-spacing: .045em; font-size: 12px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-home .home-today-act-main {
+  flex-basis: 140px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-home .home-today-act-title {
+  font-size: 15px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-home .home-today-links {
+  flex-wrap: wrap;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-home .home-today-ema .home-today-date {
+  width: auto; max-width: 100%;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-home #home-details {
+  margin-top: 16px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-row {
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 4px; margin-bottom: 8px; padding: 14px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-ticker strong {
+  font-size: 15px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-head {
+  flex-wrap: wrap;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-item a {
+  text-underline-offset: 3px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab :is(.card,.signal-compare-card,.signal-outcome-card) {
+  border-radius: 4px; box-shadow: none;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .card {
+  background: var(--bg-card);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab :is(.chart-header,.pc-news-head) {
+  background: var(--toolbar-surface);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .pred-row .val {
+  font-variant-numeric: tabular-nums;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-history .tool-kpis {
+  gap: 8px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-row {
+  border-bottom-color: var(--border); border-radius: 4px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .opp-item {
+  background: var(--bg-card); border-radius: 4px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-hero {
+  background: var(--bg-card); box-shadow: none;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-hero::after {
+  opacity: 0;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict :is(.verdict-condition,.verdict-sizing-grid > div) {
+  border-radius: 4px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) :is(#settings-modal,#consensus-settings-modal,#chart-defaults-modal,#ticker-tags-modal,#modal) {
+  border-radius: 4px; box-shadow: none; background: var(--bg-card);
+}
+
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) :is(.home-kpi-item.home-pos,.port-sum-item:has(.port-pos)) {
+  background: var(--up-soft); border-color: color-mix(in srgb,var(--up) 25%,var(--border));
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) :is(.home-kpi-item.home-neg,.port-sum-item:has(.port-neg)) {
+  background: var(--down-soft); border-color: color-mix(in srgb,var(--down) 25%,var(--border));
 }
