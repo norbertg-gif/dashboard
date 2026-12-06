@@ -1,6 +1,8 @@
 let _newsTabLastGood = null;
 let _newsTabRequest = null;
 let _homeNewsSummaryRequest = null;
+let _newsTranslationTimer = null;
+let _newsTranslationRetries = 0;
 
 function newsfeedAge(hours) {
   const value = Math.max(0, Number(hours) || 0);
@@ -36,8 +38,8 @@ function newsfeedItemHtml(item, ticker = '') {
   const tooltip = item.title_sk ? ` title="${title}"` : '';
   const url = newsfeedSafeUrl(item.url);
   const headline = url
-    ? `<a href="${escHtml(url)}" target="_blank" rel="noopener noreferrer"${tooltip}>${displayTitle}</a>`
-    : tooltip ? `<span${tooltip}>${displayTitle}</span>` : displayTitle;
+    ? `<a class="newsfeed-title" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer"${tooltip}>${displayTitle}</a>`
+    : `<span class="newsfeed-title"${tooltip}>${displayTitle}</span>`;
   const key = item.url || ('title:' + String(item.title || '').trim().toLowerCase());
   const attrs = `data-news-key="${escHtml(key)}" data-news-ticker="${escHtml(ticker)}" data-news-title="${title}" data-news-url="${escHtml(item.url || '')}" data-news-kind="${escHtml(item.kind || 'wire')}"`;
   const isNew = _newsNewKeys.has(key);
@@ -255,18 +257,61 @@ function newsfeedRender(data, stale = false) {
   return `<div class="newsfeed-wrap"><div class="newsfeed-head"><span>${intro}</span><span class="newsfeed-tools">${search} ${sortSel} ${staleNote} ${retry}</span></div>${content}${without}</div>`;
 }
 
-async function loadNewsTab(retry = false) {
+function newsApplyTranslations(root, data) {
+  const translations = new Map();
+  for (const row of data.tickers || []) {
+    for (const item of row.items || []) {
+      if (item.title_sk) translations.set(item.title, item.title_sk);
+    }
+  }
+  // Update just the title nodes so an automatic refresh keeps the current view.
+  for (const headline of root.querySelectorAll('.newsfeed-title')) {
+    const original = headline.parentElement.dataset.newsTitle;
+    const translated = translations.get(original);
+    if (translated && headline.textContent !== translated) {
+      headline.textContent = translated;
+      headline.title = original;
+    }
+  }
+}
+
+function newsScheduleTranslationRefresh(pending) {
+  if (!pending) {
+    clearTimeout(_newsTranslationTimer);
+    _newsTranslationTimer = null;
+    return;
+  }
+  if (activeMainTab !== 'news' || _newsTranslationTimer !== null || _newsTranslationRetries >= 3) return;
+  _newsTranslationTimer = setTimeout(() => {
+    _newsTranslationTimer = null;
+    if (activeMainTab !== 'news') return;
+    _newsTranslationRetries++;
+    loadNewsTab(false, true);
+  }, 20000);
+}
+
+async function loadNewsTab(retry = false, silent = false) {
   const root = document.getElementById('news-view');
   if (!root) return;
-  if (_newsTabLastGood) root.innerHTML = newsfeedRender(_newsTabLastGood, Number(_newsTabLastGood.errors) > 0);
-  else root.innerHTML = '<div class="newsfeed-wrap"><div class="home-empty">Na\u010d\u00edtavam spr\u00e1vy...</div></div>';
+  if (!silent) {
+    if (_newsTabLastGood) root.innerHTML = newsfeedRender(_newsTabLastGood, Number(_newsTabLastGood.errors) > 0);
+    else root.innerHTML = '<div class="newsfeed-wrap"><div class="home-empty">Na\u010d\u00edtavam spr\u00e1vy...</div></div>';
+  }
   try {
     const data = await fetchPortfolioNews(retry);
+    if (!root.isConnected || (silent && activeMainTab !== 'news')) return;
+    if (silent) newsApplyTranslations(root, data);
+    else {
+      newsMarkNew(data);
+      newsRerender();
+    }
+    newsScheduleTranslationRefresh(data.title_sk_pending);
+  } catch (error) {
     if (!root.isConnected) return;
-    newsMarkNew(data);
-    newsRerender();
-    } catch (error) {
-    if (!root.isConnected) return;
+    if (silent) {
+      newsScheduleTranslationRefresh(_newsTabLastGood?.title_sk_pending);
+      return;
+    }
     if (_newsTabLastGood) root.innerHTML = newsfeedRender(_newsTabLastGood, true);
     else root.innerHTML = `<div class="newsfeed-wrap"><div class="home-empty">Spr\u00e1vy sa nepodarilo na\u010d\u00edta\u0165. <button type="button" class="btn mini" onclick="loadNewsTab(true)">Sk\u00fasi\u0165 znova</button></div></div>`;
   }

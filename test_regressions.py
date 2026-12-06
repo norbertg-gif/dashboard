@@ -416,8 +416,10 @@ class NewsTitleTranslationRegressionTests(unittest.TestCase):
                  for i, title in enumerate(self.titles)]
         (self.root / "portfolio_news_v2.json").write_text(
             json.dumps({"AMD": {"ts": now, "items": items, "error": None}}), encoding="utf-8")
+        executor = ThreadPoolExecutor(max_workers=1)
         for patcher in (
             patch.object(tb, "DATA_ROOT", self.root),
+            patch.object(tb, "_news_title_sk_executor", executor),
             patch.object(tb, "_portfolio_news_holdings", return_value={"AMD": "AMD"}),
             patch.object(tb, "_get_portfolio_holdings", return_value={}),
             patch.multiple(tb, _news_title_sk_cache=None, _news_title_sk_future=None, _news_title_sk_retry_at=0.0,
@@ -426,9 +428,15 @@ class NewsTitleTranslationRegressionTests(unittest.TestCase):
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.addCleanup(executor.shutdown)
 
-    def items(self):
-        return tb.get_portfolio_news()["tickers"][0]["items"]
+    def news(self):
+        response = tb.get_portfolio_news()
+        return response["tickers"][0]["items"], response["title_sk_pending"]
+
+    def wait_for_job(self):
+        # A barrier on the single worker also works if a fast job already cleared its marker.
+        tb._news_title_sk_executor.submit(lambda: None).result(timeout=8)
 
     @staticmethod
     def gemini_result(titles):
@@ -447,12 +455,18 @@ class NewsTitleTranslationRegressionTests(unittest.TestCase):
         response = self.provider_response(tb.NEWS_TITLE_SK_DEEPSEEK_URL, self.deepseek_result(fresh))
         with patch.dict(tb.os.environ, {"DEEPSEEK_API_KEY": "test-deepseek-key"}), \
              patch.object(tb.httpx.AsyncClient, "post", return_value=response) as post:
-            for _ in range(2):
-                self.assertEqual([item["title_sk"] for item in self.items()], fresh)
+            items, pending = self.news()
+            self.assertTrue(pending)
+            self.assertTrue(all("title_sk" not in item for item in items))
+            self.wait_for_job()
+            items, pending = self.news()
+            self.assertFalse(pending)
+            self.assertEqual([item["title_sk"] for item in items], fresh)
         post.assert_awaited_once()
         self.assertEqual(post.call_args.args, ("https://api.deepseek.com/chat/completions",))
         kwargs = post.call_args.kwargs
         self.assertEqual(kwargs["headers"], {"Authorization": "Bearer test-deepseek-key"})
+        self.assertEqual(kwargs["timeout"], 45)
         self.assertNotIn("params", kwargs)
         body = kwargs["json"]
         self.assertEqual(body["model"], "deepseek-flash")
@@ -472,17 +486,21 @@ class NewsTitleTranslationRegressionTests(unittest.TestCase):
         path.write_text(json.dumps({keys[0]: cached}), encoding="utf-8")
         response = self.provider_response(tb.NEWS_TITLE_SK_GEMINI_URL, self.gemini_result(fresh))
         with patch.object(tb.httpx.AsyncClient, "post", return_value=response) as post:
-            for _ in range(2):
-                items = self.items()
-                self.assertEqual([item["title"] for item in items], self.titles)
-                self.assertEqual([item["title_sk"] for item in items], [cached, *fresh])
+            items, pending = self.news()
+            self.assertTrue(pending)
+            self.assertEqual([item.get("title_sk") for item in items], [cached, None, None])
+            self.wait_for_job()
+            items, pending = self.news()
+            self.assertFalse(pending)
+            self.assertEqual([item["title"] for item in items], self.titles)
+            self.assertEqual([item["title_sk"] for item in items], [cached, *fresh])
         post.assert_awaited_once()
         self.assertEqual(post.call_args.args, (
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",))
         kwargs = post.call_args.kwargs
         self.assertEqual(kwargs["headers"], {"x-goog-api-key": "test-gemini-key"})
         self.assertNotIn("params", kwargs)
-        self.assertEqual(kwargs["timeout"], 12)
+        self.assertEqual(kwargs["timeout"], 45)
         body = kwargs["json"]
         self.assertEqual(set(body), {"contents", "generationConfig"})
         self.assertEqual(body["generationConfig"], {"responseMimeType": "application/json",
@@ -503,7 +521,11 @@ class NewsTitleTranslationRegressionTests(unittest.TestCase):
                  patch.dict(tb.os.environ, {"DEEPSEEK_API_KEY": "test-deepseek-key"}), \
                  patch.object(tb, "_news_title_sk_cache", {}), \
                  patch.object(tb.httpx.AsyncClient, "post", side_effect=[failure, gemini]) as post:
-                self.assertEqual([item["title_sk"] for item in self.items()], fresh)
+                self.assertTrue(self.news()[1])
+                self.wait_for_job()
+                items, pending = self.news()
+                self.assertFalse(pending)
+                self.assertEqual([item["title_sk"] for item in items], fresh)
                 self.assertEqual([call.args[0] for call in post.await_args_list],
                                  [url, tb.NEWS_TITLE_SK_GEMINI_URL])
                 self.assertEqual(tb._news_title_sk_retry_at, 0)
@@ -517,20 +539,26 @@ class NewsTitleTranslationRegressionTests(unittest.TestCase):
              patch.object(tb.httpx.AsyncClient, "post", side_effect=[deepseek, gemini, recovered]) as post, \
              patch.object(tb._time_module, "monotonic") as clock:
             clock.return_value = 100
+            self.assertTrue(self.news()[1])
+            self.wait_for_job()
             for now in (100, 699):
                 clock.return_value = now
-                items = self.items()
+                items, pending = self.news()
+                self.assertFalse(pending)
                 self.assertEqual([item["title"] for item in items], self.titles)
                 self.assertTrue(all("title_sk" not in item for item in items))
             self.assertEqual([call.args[0] for call in post.await_args_list],
                              [tb.NEWS_TITLE_SK_DEEPSEEK_URL, tb.NEWS_TITLE_SK_GEMINI_URL])
             self.assertFalse((self.root / "news_title_sk.json").exists())
             clock.return_value = 700
-            self.assertTrue(all("title_sk" not in item for item in self.items()))
-            self.items()
+            items, pending = self.news()
+            self.assertTrue(pending)
+            self.assertTrue(all("title_sk" not in item for item in items))
+            self.wait_for_job()
+            self.assertFalse(self.news()[1])
             self.assertEqual(post.await_count, 3)
 
-    def test_slow_deepseek_leaves_time_for_gemini(self):
+    def test_gemini_has_its_own_timeout_after_deepseek_times_out(self):
         response = self.provider_response(tb.NEWS_TITLE_SK_GEMINI_URL, self.gemini_result(["Preklad"] * len(self.titles)))
 
         async def post(url, **kwargs):
@@ -539,18 +567,22 @@ class NewsTitleTranslationRegressionTests(unittest.TestCase):
             return response
 
         with patch.dict(tb.os.environ, {"DEEPSEEK_API_KEY": "test-deepseek-key"}), \
-             patch.object(tb, "NEWS_TITLE_SK_TIMEOUT_S", 2), \
+             patch.object(tb, "NEWS_TITLE_SK_TIMEOUT_S", .05), \
              patch.object(tb.httpx.AsyncClient, "post", side_effect=post) as mocked_post:
-            self.assertEqual([item["title_sk"] for item in self.items()], ["Preklad"] * len(self.titles))
+            self.assertTrue(self.news()[1])
+            self.wait_for_job()
+            self.assertEqual([item["title_sk"] for item in self.news()[0]], ["Preklad"] * len(self.titles))
         self.assertEqual(mocked_post.await_count, 2)
         self.assertEqual(tb._news_title_sk_retry_at, 0)
 
     def test_no_key_skips_the_request(self):
         with patch.dict(tb.os.environ, {"GOOGLE_API_KEY": ""}), patch.object(tb.httpx.AsyncClient, "post") as post:
-            self.assertTrue(all("title_sk" not in item for item in self.items()))
+            items, pending = self.news()
+            self.assertFalse(pending)
+            self.assertTrue(all("title_sk" not in item for item in items))
         post.assert_not_called()
 
-    def test_deadline_falls_back_while_provider_is_still_running(self):
+    def test_request_returns_pending_without_waiting_and_does_not_duplicate_job(self):
         release = threading.Event()
 
         async def wait_for_release(*args):
@@ -558,18 +590,71 @@ class NewsTitleTranslationRegressionTests(unittest.TestCase):
                 raise TimeoutError("Test did not release the Gemini response")
             return ["Preklad"] * len(self.titles), "gemini"
 
-        with patch.object(tb, "NEWS_TITLE_SK_TIMEOUT_S", .05), \
-             patch.object(tb, "_request_news_title_translations", side_effect=wait_for_release) as translate:
+        with patch.object(tb, "_request_news_title_translations", side_effect=wait_for_release) as translate:
             try:
-                self.assertTrue(all("title_sk" not in item for item in self.items()))
+                items, pending = self.news()
+                self.assertTrue(pending)
+                self.assertTrue(all("title_sk" not in item for item in items))
                 future = tb._news_title_sk_future
                 self.assertFalse(future.done())
-                self.items()
+                self.assertTrue(self.news()[1])
+                self.assertIs(tb._news_title_sk_future, future)
             finally:
                 release.set()
-            future.result(timeout=5)
+                self.wait_for_job()
+            items, pending = self.news()
+            self.assertFalse(pending)
+            self.assertEqual([item["title_sk"] for item in items], ["Preklad"] * len(self.titles))
         translate.assert_awaited_once()
-        self.assertFalse((self.root / "news_title_sk.json").exists())
+
+    def test_job_cap_and_chunks_of_twenty(self):
+        titles = [f"Headline {i}" for i in range(205)]
+
+        async def translate(chunk, *_):
+            return [f"Preklad {title}" for title in chunk], "gemini"
+
+        with patch.object(tb, "_request_news_title_translations", side_effect=translate) as provider:
+            self.assertEqual(tb._portfolio_news_title_translations([*titles, titles[0]]), ({}, True))
+            self.wait_for_job()
+            self.assertEqual([call.args[0] for call in provider.await_args_list],
+                             [titles[i:i + 20] for i in range(0, 200, 20)])
+            self.assertEqual(len(json.loads((self.root / "news_title_sk.json").read_text(encoding="utf-8"))), 200)
+            cached, pending = tb._portfolio_news_title_translations(titles)
+            self.assertEqual(list(cached), titles[:200])
+            self.assertTrue(pending)
+            self.wait_for_job()
+            self.assertEqual(provider.await_args.args[0], titles[200:])
+            self.assertFalse(tb._portfolio_news_title_translations(titles)[1])
+
+    def test_first_chunk_is_available_while_next_runs_and_survives_failure(self):
+        titles = [f"Headline {i}" for i in range(45)]
+        next_chunk = threading.Event()
+        release = threading.Event()
+
+        async def translate(chunk, *_):
+            if chunk[0] == titles[20]:
+                next_chunk.set()
+                release.wait(5)
+                raise RuntimeError("Both providers failed")
+            return [f"Preklad {title}" for title in chunk], "gemini"
+
+        path = self.root / "news_title_sk.json"
+        with patch.object(tb, "_request_news_title_translations", side_effect=translate) as provider:
+            try:
+                self.assertEqual(tb._portfolio_news_title_translations(titles), ({}, True))
+                self.assertTrue(next_chunk.wait(5))
+                cached, pending = tb._portfolio_news_title_translations(titles)
+                self.assertTrue(pending)
+                self.assertEqual(list(cached), titles[:20])
+                disk = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(list(disk.values()), list(cached.values()))
+            finally:
+                release.set()
+                self.wait_for_job()
+            self.assertEqual(tb._portfolio_news_title_translations(titles), (cached, False))
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), disk)
+            self.assertEqual([call.args[0] for call in provider.await_args_list],
+                             [titles[:20], titles[20:40]])
 
     def test_scrubs_both_provider_keys_and_bearer_values(self):
         with patch.dict(tb.os.environ, {"DEEPSEEK_API_KEY": "dk", "GOOGLE_API_KEY": "gk"}):
