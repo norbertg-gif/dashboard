@@ -7393,3 +7393,244 @@ html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-ch
 html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) :is(.home-kpi-item.home-neg,.port-sum-item:has(.port-neg)) {
   background: var(--down-soft); border-color: color-mix(in srgb,var(--down) 25%,var(--border));
 }
+
+/* Graphite v2 — section-specific workspace composition; no data or event changes. */
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-wrap {
+  max-width: 1440px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-row {
+  grid-template-columns: minmax(0, 210px) minmax(0, 1fr); gap: 18px; align-items: start; padding: 0;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-row > * {
+  min-width: 0;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-row > .newsfeed-ticker {
+  display: grid; grid-template-columns: minmax(0,1fr); justify-items: start; align-content: start; gap: 5px; width: 100%; height: auto; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 16px; white-space: normal; text-align: left; overflow-wrap: anywhere; border: 0; border-right: 1px solid var(--border); border-radius: 0; background: var(--bg-input);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-row > .newsfeed-ticker > * {
+  min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-ticker strong {
+  font-size: 19px; line-height: 1.15;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-row > div {
+  padding: 12px 16px 12px 0; overflow-wrap: anywhere;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-item {
+  padding: 7px 0; margin: 0; border-bottom: 1px solid var(--border);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-item:last-child {
+  border-bottom: 0;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-meta {
+  display: block; margin: 4px 0 0;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-page {
+  padding: 0; gap: 18px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-page > .tool-panel.fill {
+  border: 0; background: transparent;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-page > .tool-panel > .tool-toolbar {
+  padding: 18px; border: 1px solid var(--border); border-radius: 6px; flex-wrap: wrap; gap: 12px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .tool-title {
+  font-size: 24px; font-weight: 750;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-aux-grid {
+  margin: 16px 0; gap: 12px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-aux-col {
+  gap: 12px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-aux-card {
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 16px; box-shadow: none;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-aux-card .scanner-source-head {
+  padding-bottom: 12px; border-bottom: 1px solid var(--border); gap: 8px; flex-wrap: wrap;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-source-title {
+  font-size: 15px; font-weight: 750; line-height: 1.35;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-section-kicker {
+  color: var(--accent); font-size: 10px; letter-spacing: .08em;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-source-note {
+  white-space: normal;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-aux-icon {
+  background: var(--accent-soft); color: var(--accent); border-radius: 5px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .opp-list {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); gap: 8px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .opp-item {
+  padding: 12px; border-left: 3px solid var(--accent);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .opp-sym {
+  font-size: 17px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .opp-pill {
+  font-size: 10px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-nasdaq-head {
+  margin: 12px 0 0; padding: 18px; border-radius: 6px 6px 0 0;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-nasdaq-head + .scanner-output {
+  margin: 0; padding: 12px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-table-controls {
+  padding: 12px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 4px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-table th {
+  padding-block: 12px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-table td {
+  padding-block: 10px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-table tbody tr:nth-child(even):not(:hover) td {
+  background: color-mix(in srgb,var(--bg-card) 70%,var(--bg-input));
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-scanner .scanner-notes-head {
+  padding: 12px; border-bottom: 1px solid var(--border);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-shell {
+  width: 100%; gap: 12px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-toolbar {
+  padding: 18px; flex-wrap: wrap; border-radius: 6px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .tool-title {
+  font-size: 24px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-dual {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); align-items: start; gap: 12px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-dual > .verdict-content {
+  padding: 0; border: 0; min-width: 0; width: auto; gap: 10px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-hero {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 18px; border: 1px solid var(--border); border-top: 4px solid var(--border); border-radius: 6px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-hero.verdict-yes {
+  border-top-color: var(--up);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-hero.verdict-wait {
+  border-top-color: var(--yellow);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-hero.verdict-no {
+  border-top-color: var(--down);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-mode-tag {
+  grid-column: 1/-1; justify-self: start; margin: 0; font-size: 11px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-symbol {
+  font-size: 22px; margin: 0; overflow-wrap: anywhere;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-label {
+  margin: 0; font-size: clamp(18px,2vw,28px); overflow-wrap: anywhere;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-hero > :not(.verdict-mode-tag,.verdict-symbol,.verdict-label) {
+  grid-column: 1/-1; min-width: 0;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-summary {
+  margin: 0; font-size: 14px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-evidence {
+  grid-template-columns: 1fr; gap: 8px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-evidence section {
+  border: 1px solid var(--border); border-left: 3px solid var(--border); background: var(--bg-card); border-radius: 4px; padding: 12px 14px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-evidence section:first-child {
+  border-left-color: var(--up);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-evidence section:last-child {
+  border-left-color: var(--down);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict :is(.verdict-sizing,.verdict-brakes,.verdict-condition) {
+  padding: 14px; border-radius: 4px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-sizing-grid {
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,125px),1fr)); gap: 6px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .predictive-decision-bar {
+  margin: 8px 12px 12px; padding: 12px; gap: 8px; border-radius: 6px; background: var(--bg-card);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .pc-decision-symbol {
+  font-size: 24px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .pc-decision-chip {
+  flex: 1 1 105px; flex-direction: column; align-items: flex-start; gap: 4px; padding: 9px 12px; background: var(--bg-input); font-size: 10px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .pc-decision-chip strong {
+  font-size: 15px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .pc-decision-summary {
+  font-size: 12px; padding-top: 6px; border-top: 1px solid var(--border);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .layout {
+  gap: 8px; padding: 0 8px 8px; min-height: 0;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab :is(.daily-col,.charts-col,.pc-news-col,.pc-sidebar) {
+  border: 1px solid var(--border); border-radius: 5px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .charts-col {
+  background: var(--bg-card);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .chart-header {
+  padding: 8px; min-height: 34px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .chart-header .label {
+  font-size: 12px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .pc-sidebar {
+  padding: 8px; gap: 8px; background: var(--bg);
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .pc-collapse-head {
+  border-bottom: 1px solid var(--border); padding-bottom: 8px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .card-title {
+  font-size: 12px; letter-spacing: .035em;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .stat-grid {
+  gap: 6px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .stat {
+  border: 1px solid var(--border); border-radius: 4px; padding: 9px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .stat-value {
+  font-size: 17px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .signal-outcome-card {
+  padding: 9px;
+}
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .pc-news-body .newsfeed-item {
+  padding-bottom: 10px; border-bottom: 1px solid var(--border);
+}
+@media (max-width: 760px) {
+ html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-row { grid-template-columns: minmax(0,1fr); gap: 0; }
+ html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-row > .newsfeed-ticker { border-right: 0; border-bottom: 1px solid var(--border); }
+ html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-news .newsfeed-row > div { padding: 10px 14px; }
+}
+@media (min-width: 1600px) {
+ html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-shell { flex: 1.35 1 0; }
+ html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #main-verdict .verdict-chart { flex: 1 1 0; height: min(720px,80vh); min-height: 420px; align-self: start; }
+}
+
+/* The ticker link is a flex button in the legacy theme too; allow long company names to wrap. */
+#main-news .newsfeed-row > .newsfeed-ticker {
+  display: grid; grid-template-columns: minmax(0,1fr); align-content: start;
+  justify-items: start; white-space: normal; width: 100%; min-width: 0;
+  max-width: 100%; height: auto; box-sizing: border-box; overflow-wrap: anywhere;
+}
+#main-news .newsfeed-row > .newsfeed-ticker > * { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+#main-news .newsfeed-row > div { min-width: 0; overflow-wrap: anywhere; }
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .charts-col > .chart-block:not(.chart-block-sub) { flex: 3; }
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .chart-block.chart-block-sub:not(.collapsed) { flex: 1.2; }
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .pc-news-col:not(.collapsed) { width: 205px; min-width: 205px; }
+html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .pc-sidebar { width: 320px; min-width: 320px; max-width: 320px; }
+@media(max-width: 1500px) {
+ html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .pc-sidebar { width: 270px; min-width: 270px; max-width: 270px; }
+ html[data-variant="glass"] body[data-main-tab]:not(.light-mode):has(#graphite-charts-toggle:checked) #predictiveTab .pc-news-col:not(.collapsed) { width: 175px; min-width: 175px; }
+}
