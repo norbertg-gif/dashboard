@@ -93,11 +93,14 @@ function submitTickerPalette(event) {
   isLightMode = localStorage.getItem('td_theme') === 'light';
   applyTheme();
   applyUiMode();
-  // Graphite vzhľad (čisto CSS cez :has na checkboxe) — stav prežije reload.
+  // Graphite vzhľad: CSS visí na html[data-graphite="1"], ktorý nastaví už
+  // inline skript v <head> (bez bliknutia). Checkbox len zrkadlí a ukladá stav.
   const graphiteToggle = document.getElementById('graphite-charts-toggle');
   if (graphiteToggle) {
-    graphiteToggle.checked = localStorage.getItem('td_graphite') === '1';
+    graphiteToggle.checked = document.documentElement.dataset.graphite === '1';
     graphiteToggle.addEventListener('change', () => {
+      if (graphiteToggle.checked) document.documentElement.dataset.graphite = '1';
+      else delete document.documentElement.dataset.graphite;
       localStorage.setItem('td_graphite', graphiteToggle.checked ? '1' : '0');
     });
   }

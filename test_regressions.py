@@ -6126,6 +6126,28 @@ class CacheTokenRegressionTests(unittest.TestCase):
         self.assertEqual(len(tokens), 1, tokens)
 
 
+class GraphiteThemeRegressionTests(unittest.TestCase):
+    ROOT = Path(__file__).parent / "frontend"
+
+    def test_theme_hangs_on_html_attribute_set_before_stylesheet(self):
+        # Graphite kedysi visel na body:has(#checkbox:checked) — premenovanie
+        # checkboxu by tému ticho vyplo a po reloade blikal pôvodný vzhľad.
+        html = (self.ROOT / "trading_dashboard.html").read_text(encoding="utf-8")
+        css = (self.ROOT / "dashboard.css").read_text(encoding="utf-8")
+        self.assertNotIn(":has(#graphite-charts-toggle", css)
+        self.assertIn('[data-graphite="1"]', css)
+        boot = html.index("dataset.graphite = '1'")
+        self.assertLess(boot, html.index('rel="stylesheet" href="/dashboard.css'))
+        self.assertIn("td_graphite", (self.ROOT / "js" / "main.js").read_text(encoding="utf-8"))
+
+    def test_chart_canvas_and_panel_background_share_one_variable(self):
+        css = (self.ROOT / "dashboard.css").read_text(encoding="utf-8")
+        charts = (self.ROOT / "js" / "charts.js").read_text(encoding="utf-8")
+        self.assertIn("--chart-bg:", css)
+        self.assertIn("background: var(--chart-bg)", css)
+        self.assertIn("getPropertyValue('--chart-bg')", charts)
+
+
 class NewsThesisGuardRegressionTests(unittest.TestCase):
     """Gemini Decision v2: strážca tézy + výsledok earnings (2026-12-04)."""
 

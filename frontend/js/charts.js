@@ -1051,8 +1051,11 @@ function getChartTheme() {
     border:'#cbd5e1', crosshair:'#64748b55', crosshairLbl:'#f1f5f9',
   };
   // Graphite canvas; indicator and candle colors remain unchanged.
+  // bg z CSS premennej --chart-bg — rovnakú hodnotu používa pozadie .p-chart,
+  // takže okolo canvasu nevznikne rámik inej farby.
   if (document.documentElement.dataset.variant === 'glass') return {
-    bg:'#17191c', text:'#a6adb6', grid:'#25282c',
+    bg: getComputedStyle(document.documentElement).getPropertyValue('--chart-bg').trim() || '#17191c',
+    text:'#a6adb6', grid:'#25282c',
     border:'#34373c', crosshair:'#528bff88', crosshairLbl:'#23262a',
   };
   return {

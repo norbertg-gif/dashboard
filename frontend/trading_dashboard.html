@@ -5,12 +5,15 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <meta charset="UTF-8">
+<script>/* Graphite pred prvým vykreslením — bez bliknutia pôvodného vzhľadu */
+try { if (localStorage.getItem('td_graphite') === '1') document.documentElement.dataset.graphite = '1'; } catch (e) {}
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Trading Dashboard · Prehľad</title>
 <link rel="icon" type="image/png" href="/lizard-icon.png?v=20260703-lizard2">
 <script src="https://unpkg.com/lightweight-charts@5.2.0/dist/lightweight-charts.standalone.production.js"></script>
 
-<link rel="stylesheet" href="/dashboard.css?v=20261206-031318">
+<link rel="stylesheet" href="/dashboard.css?v=20261206-031657">
 </head>
 <body data-main-tab="home">
 
@@ -599,17 +602,17 @@
       </div>
     </form>
   </dialog>
-  <script src="/js/core.js?v=20261206-031318"></script>
-  <script src="/js/live.js?v=20261206-031318"></script>
-  <script src="/js/portfolio.js?v=20261206-031318"></script>
-  <script src="/js/watchlist.js?v=20261206-031318"></script>
-  <script src="/js/scanner-table-sort.js?v=20261206-031318"></script>
-  <script src="/js/scanner.js?v=20261206-031318"></script>
-  <script src="/js/predictive.js?v=20261206-031318"></script>
-  <script src="/js/verdict.js?v=20261206-031318"></script>
-  <script src="/js/home.js?v=20261206-031318"></script>
-  <script src="/js/newsfeed.js?v=20261206-031318"></script>
-  <script src="/js/charts.js?v=20261206-031318"></script>
-  <script src="/js/main.js?v=20261206-031318"></script>
+  <script src="/js/core.js?v=20261206-031657"></script>
+  <script src="/js/live.js?v=20261206-031657"></script>
+  <script src="/js/portfolio.js?v=20261206-031657"></script>
+  <script src="/js/watchlist.js?v=20261206-031657"></script>
+  <script src="/js/scanner-table-sort.js?v=20261206-031657"></script>
+  <script src="/js/scanner.js?v=20261206-031657"></script>
+  <script src="/js/predictive.js?v=20261206-031657"></script>
+  <script src="/js/verdict.js?v=20261206-031657"></script>
+  <script src="/js/home.js?v=20261206-031657"></script>
+  <script src="/js/newsfeed.js?v=20261206-031657"></script>
+  <script src="/js/charts.js?v=20261206-031657"></script>
+  <script src="/js/main.js?v=20261206-031657"></script>
 </body>
 </html>
