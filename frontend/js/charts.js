@@ -1041,11 +1041,108 @@ function fixupChartSizes() {
 // LWC v5: markers are a series primitive (createSeriesMarkers), not series.setMarkers().
 // Keep one primitive per series so repeated calls update instead of stacking.
 const _seriesMarkerPrims = new WeakMap();
+const _seriesRingPrims = new WeakMap();
 function setSeriesMarkers(series, markers) {
   const prim = _seriesMarkerPrims.get(series);
-  if (prim) { prim.setMarkers(markers); return; }
-  _seriesMarkerPrims.set(series, LightweightCharts.createSeriesMarkers(series, markers));
+  if (prim) prim.setMarkers(markers);
+  else _seriesMarkerPrims.set(series, LightweightCharts.createSeriesMarkers(series, markers));
+  // Obrúčka okolo markerov s `_ring` (napr. vstup, ktorý prešiel časovým testom).
+  let ring = _seriesRingPrims.get(series);
+  const hasRing = (markers || []).some(m => m && m._ring);
+  if (!ring && !hasRing) return;
+  if (!ring) {
+    ring = new MarkerRingPrimitive();
+    try { series.attachPrimitive(ring); } catch (e) { return; }
+    _seriesRingPrims.set(series, ring);
+  }
+  ring.setMarkers(markers || []);
 }
+
+// LWC v5 markery nemajú orámovanie. Tento primitive dokreslí obrúčku presne
+// tam, kde LWC nakreslí koliesko: replikuje jeho geometriu (series-markers
+// plugin 5.2.0 — size/shapeMargin/fillSizeAndY a stohovanie markerov na tej
+// istej sviečke v poradí poľa). Pri upgrade LWC overiť, že obrúčka stále sedí.
+class MarkerRingPrimitive {
+  constructor() {
+    this._markers = [];
+    this._chart = null;
+    this._series = null;
+    this._requestUpdate = null;
+    const self = this;
+    this._view = { renderer: () => ({ draw: target => self._draw(target) }) };
+  }
+  attached({ chart, series, requestUpdate }) {
+    this._chart = chart; this._series = series; this._requestUpdate = requestUpdate;
+  }
+  detached() { this._chart = null; this._series = null; this._requestUpdate = null; }
+  setMarkers(markers) { this._markers = markers; this._requestUpdate?.(); }
+  updateAllViews() {}
+  paneViews() { return [this._view]; }
+  _draw(target) {
+    const chart = this._chart, series = this._series;
+    if (!chart || !series || !this._markers.some(m => m && m._ring)) return;
+    const ts = chart.timeScale();
+    const ceiledOdd = x => { const c = Math.ceil(x); return c % 2 === 0 ? c - 1 : c; };
+    const ceiledEven = x => { const c = Math.ceil(x); return c % 2 !== 0 ? c - 1 : c; };
+    const lwcSize = (bs, k) => ceiledOdd(Math.min(Math.max(bs, 12), 30) * k);
+    const barSpacing = ts.options().barSpacing;
+    const shapeHeight = ceiledEven(lwcSize(barSpacing, 1));
+    const margin = Math.max(lwcSize(barSpacing, 0.1), 3);
+    const fontSize = chart.options().layout?.fontSize || 12;
+    const inverted = !!series.priceScale().options().invertScale;
+    const rings = [];
+    let prevTime = null, offA = margin, offB = margin;
+    for (const m of this._markers) {
+      if (!m) continue;
+      if (m.time !== prevTime) { offA = margin; offB = margin; prevTime = m.time; }
+      const itemSize = shapeHeight * (Number.isFinite(m.size) ? Math.max(m.size, 0) : 1);
+      const half = itemSize / 2;
+      const textH = m.text ? fontSize * 1.2 : 0;
+      let price = null, y = null;
+      if (m.position === 'belowBar' || m.position === 'aboveBar' || m.position === 'inBar') {
+        const idx = ts.timeToIndex(m.time, false);
+        const bar = idx == null ? null : series.dataByIndex(idx, 0);
+        if (bar && Number.isFinite(bar.low)) {
+          price = m.position === 'inBar' ? bar.close
+            : (m.position === 'belowBar') !== inverted ? bar.low : bar.high;
+        }
+      } else if (Number.isFinite(m.price)) {
+        price = m.price;
+      }
+      const py = price == null ? null : series.priceToCoordinate(price);
+      if (m.position === 'belowBar') {
+        if (py != null) y = py + half + offB;
+        offB += textH + itemSize + margin;
+      } else if (m.position === 'aboveBar') {
+        if (py != null) y = py - half - offA;
+        offA += textH + itemSize + margin;
+      } else if (py != null) {
+        y = m.position === 'atPriceTop' ? py - half : m.position === 'atPriceBottom' ? py + half : py;
+      }
+      if (!m._ring || y == null || m.shape !== 'circle' || itemSize <= 0) continue;
+      const x = ts.timeToCoordinate(m.time);
+      if (x == null) continue;
+      rings.push({ x, y, r: (lwcSize(itemSize, 0.8) - 1) / 2, color: m._ring });
+    }
+    if (!rings.length) return;
+    target.useBitmapCoordinateSpace(({ context: ctx, horizontalPixelRatio: hpr, verticalPixelRatio: vpr }) => {
+      ctx.save();
+      ctx.lineWidth = Math.max(1, Math.round(1.5 * hpr));
+      for (const ring of rings) {
+        ctx.strokeStyle = ring.color;
+        ctx.beginPath();
+        ctx.arc(Math.round(ring.x * hpr), ring.y * vpr, ring.r * hpr + ctx.lineWidth / 2, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+      ctx.restore();
+    });
+  }
+}
+
+// Obrúčka pre vstup, ktorý prešiel ročným časovým testom (rovnaké pravidlo
+// ako ★ v Portfóliu — tradePassedYearTest). Biela, aby bola vidieť na zelenom
+// aj červenom koliesku oboch účtov.
+const YEAR_TEST_RING_COLOR = 'rgba(255,255,255,0.95)';
 
 // Zjednotenie všetkých marker zdrojov (eToro pozície, pattern rozpoznania,
 // earnings) — každý zdroj sa napĺňa/refreshuje async nezávisle, tento helper
@@ -2627,6 +2724,7 @@ async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
       : (lastClose != null ? (pos.isBuy === false ? lastClose <= pos.openRate : pos.openRate <= lastClose) : true);
     const col = inProfit ? colors.profit : colors.loss;
     const markerId = `position:${id}:${pos._acct}:${index}:${String(markerTime)}`;
+    const yearTest = typeof tradePassedYearTest === 'function' && tradePassedYearTest(pos);
     const pnlTxt = Number.isFinite(pos.pnl)
       ? `${pos.pnl >= 0 ? '+' : ''}${pos.pnl.toFixed(2)} $` +
         (Number.isFinite(pos.amount) && pos.amount ? ` (${(pos.pnl / pos.amount * 100).toFixed(1)} %)` : '')
@@ -2634,7 +2732,8 @@ async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
     r._markerMeta[markerId] = { html:
       `<b>Účet ${pos._acct}</b> · ${pos.isBuy === false ? 'SELL' : 'BUY'}${pos.leverage > 1 ? ` ×${pos.leverage}` : ''}` +
       `<br>Vstup ${pos.openRate}${pos.openTimestamp ? ` · ${new Date(pos.openTimestamp).toLocaleDateString('sk-SK')}` : ''}` +
-      `<br>P/L <span style="color:${inProfit ? 'var(--up)' : 'var(--down)'}">${pnlTxt}</span>` };
+      `<br>P/L <span style="color:${inProfit ? 'var(--up)' : 'var(--down)'}">${pnlTxt}</span>` +
+      (yearTest ? '<br>★ Časový test splnený (viac než rok)' : '') };
     markers.push({
       id:       markerId,
       time:     markerTime,
@@ -2643,6 +2742,7 @@ async function applyEtoroMarkers(id, symbol, r, chartData, opts = {}) {
       shape:    'circle',
       size:     0.5,
       text:     '',
+      ...(yearTest ? { _ring: YEAR_TEST_RING_COLOR } : {}),
     });
   }
   markers.sort((a,b) => a.time < b.time ? -1 : 1);

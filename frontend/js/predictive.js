@@ -1072,6 +1072,7 @@ function renderCharts(data) {
         : (lastClose != null ? (pos.openRate || 0) <= lastClose : true);
       const col = inProfit ? ACCT_COLORS[acct].profit : ACCT_COLORS[acct].loss;
       const posId = `pos:${acct}:${i}`;
+      const yearTest = typeof tradePassedYearTest === 'function' && tradePassedYearTest(pos);
       const pnlTxt = Number.isFinite(pos.pnl)
         ? `${pos.pnl >= 0 ? '+' : ''}${pos.pnl.toFixed(2)} $` +
           (Number.isFinite(pos.amount) && pos.amount ? ` (${(pos.pnl / pos.amount * 100).toFixed(1)} %)` : '')
@@ -1079,8 +1080,10 @@ function renderCharts(data) {
       pc_markerMeta[posId] = { html:
         `<b>Účet ${acct}</b> · ${pos.isBuy === false ? 'SELL' : 'BUY'}${pos.leverage > 1 ? ` ×${pos.leverage}` : ''}` +
         `<br>Vstup ${pos.openRate}${pos.openDateTime ? ` · ${new Date(pos.openDateTime).toLocaleDateString('sk-SK')}` : ''}` +
-        `<br>P/L <span style="color:${inProfit ? 'var(--up,#26a69a)' : 'var(--down,#ef5350)'}">${pnlTxt}</span>` };
-      markers.push({ id: posId, time: mt, position: 'belowBar', color: col, shape: 'circle', size: 0.5, text: '' });
+        `<br>P/L <span style="color:${inProfit ? 'var(--up,#26a69a)' : 'var(--down,#ef5350)'}">${pnlTxt}</span>` +
+        (yearTest ? '<br>★ Časový test splnený (viac než rok)' : '') };
+      markers.push({ id: posId, time: mt, position: 'belowBar', color: col, shape: 'circle', size: 0.5, text: '',
+        ...(yearTest ? { _ring: YEAR_TEST_RING_COLOR } : {}) });
     });
   }
   pc_weeklyBaseMarkers = markers.sort((a, b) => a.time - b.time);
