@@ -13,7 +13,7 @@ try { if (localStorage.getItem('td_graphite') === '1') document.documentElement.
 <link rel="icon" type="image/png" href="/lizard-icon.png?v=20260703-lizard2">
 <script src="https://unpkg.com/lightweight-charts@5.2.0/dist/lightweight-charts.standalone.production.js"></script>
 
-<link rel="stylesheet" href="/dashboard.css?v=20261208-160906">
+<link rel="stylesheet" href="/dashboard.css?v=20261209-154919">
 </head>
 <body data-main-tab="home">
 
@@ -69,6 +69,9 @@ try { if (localStorage.getItem('td_graphite') === '1') document.documentElement.
   <div class="tb-group">
     <span class="tb-label">Dáta</span>
     <div class="tb-items">
+      <input id="chart-add-input" class="sel" type="text" autocomplete="off" spellcheck="false" maxlength="24"
+             placeholder="+ Pridať graf…" title="Napíš ticker alebo názov firmy, vyber z ponuky alebo stlač Enter — otvorí sa nový graf"
+             aria-label="Pridať graf" style="width:150px;" oninput="onSymInput(event)" onkeydown="onChartAddKeydown(event)">
       <button class="btn primary" onclick="loadAll()">⟳ Load All</button>
       <button class="btn danger" onclick="clearAllPanels()" title="Vymaž všetky grafy">✕ Vymazať</button>
     </div>
@@ -601,17 +604,17 @@ try { if (localStorage.getItem('td_graphite') === '1') document.documentElement.
       </div>
     </form>
   </dialog>
-  <script src="/js/core.js?v=20261208-160906"></script>
-  <script src="/js/live.js?v=20261208-160906"></script>
-  <script src="/js/portfolio.js?v=20261208-160906"></script>
-  <script src="/js/watchlist.js?v=20261208-160906"></script>
-  <script src="/js/scanner-table-sort.js?v=20261208-160906"></script>
-  <script src="/js/scanner.js?v=20261208-160906"></script>
-  <script src="/js/predictive.js?v=20261208-160906"></script>
-  <script src="/js/verdict.js?v=20261208-160906"></script>
-  <script src="/js/home.js?v=20261208-160906"></script>
-  <script src="/js/newsfeed.js?v=20261208-160906"></script>
-  <script src="/js/charts.js?v=20261208-160906"></script>
-  <script src="/js/main.js?v=20261208-160906"></script>
+  <script src="/js/core.js?v=20261209-154919"></script>
+  <script src="/js/live.js?v=20261209-154919"></script>
+  <script src="/js/portfolio.js?v=20261209-154919"></script>
+  <script src="/js/watchlist.js?v=20261209-154919"></script>
+  <script src="/js/scanner-table-sort.js?v=20261209-154919"></script>
+  <script src="/js/scanner.js?v=20261209-154919"></script>
+  <script src="/js/predictive.js?v=20261209-154919"></script>
+  <script src="/js/verdict.js?v=20261209-154919"></script>
+  <script src="/js/home.js?v=20261209-154919"></script>
+  <script src="/js/newsfeed.js?v=20261209-154919"></script>
+  <script src="/js/charts.js?v=20261209-154919"></script>
+  <script src="/js/main.js?v=20261209-154919"></script>
 </body>
 </html>

@@ -20,7 +20,7 @@ setInterval(() => {
 }, 15000);
 
 document.addEventListener('mousedown', e => {
-  if (!ddEl.contains(e.target) && !e.target.classList.contains('p-sym')) { closeDropdown(); ddHovered = false; }
+  if (!ddEl.contains(e.target) && !e.target.classList.contains('p-sym') && e.target.id !== 'chart-add-input') { closeDropdown(); ddHovered = false; }
   if (!sbDdEl.contains(e.target) && e.target.id !== 'sb-input') closeSbDd();
 });
 ddEl.addEventListener('mouseenter', () => ddHovered = true);

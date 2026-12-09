@@ -899,8 +899,10 @@ function selectTicker(i) {
   const it = ddResults[i]; if (!it || !ddTarget) return;
   ddTarget.value = it.symbol;
   cacheInstrumentId(it.symbol, it.instrumentId);
+  const addInput = ddTarget.id === 'chart-add-input' ? ddTarget : null;
   closeDropdown();
   ddHovered = false;
+  if (addInput) { addChartFromInput(addInput); return; }
   const pid = ddTarget.closest('.panel')?.id;
   if (pid) loadChart(pid);
 }
@@ -932,6 +934,23 @@ function onSymInput(e) {
   if (!q) { closeDropdown(); return; }
   openDropdown(e.target); renderDropdown([], true);
   ddTimer = setTimeout(() => doSearch(q), 200);
+}
+// Pole „+ Graf“ v lište Grafov: rovnaké eToro vyhľadávanie ako ticker v paneli,
+// ale výber otvorí NOVÝ panel (alebo zvýrazní existujúci s tým istým tickerom)
+// — bez obchádzky cez watchlist.
+function addChartFromInput(input) {
+  const symbol = normalizeTickerDestination(input?.value || '');
+  if (!symbol) return;
+  input.value = '';
+  openTickerDestination(symbol, 'charts');
+  setStatus(`Graf ${symbol} pridaný`, 'ok');
+}
+function onChartAddKeydown(e) {
+  if (!ddEl.classList.contains('open')) { if (e.key === 'Enter') addChartFromInput(e.target); return; }
+  if (e.key==='ArrowDown')  { e.preventDefault(); highlightItem(1); return; }
+  if (e.key==='ArrowUp')    { e.preventDefault(); highlightItem(-1); return; }
+  if (e.key==='Enter')      { e.preventDefault(); if (ddActive >= 0) selectTicker(ddActive); else { closeDropdown(); addChartFromInput(e.target); } return; }
+  if (e.key==='Escape')     { closeDropdown(); e.target.value = ''; return; }
 }
 function onSymKeydown(e, pid) {
   if (!ddEl.classList.contains('open')) { if(e.key==='Enter') loadChart(pid); return; }
