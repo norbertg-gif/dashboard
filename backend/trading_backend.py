@@ -2326,6 +2326,28 @@ def get_ws_keys(account: str = Query("1")):
 PORTFOLIO_DISK_CACHE_DIR = CACHE_DIR / "portfolio"
 
 
+def _position_price_fx(amount, leverage, pnl, units, rate, is_buy) -> float:
+    """USD za jednotku ceny inštrumentu, odvodené z vlastných čísel pozície.
+
+    eToro `pnL` je v USD, ale `currentRate` v mene inštrumentu (NOVO-B.CO v DKK).
+    Hodnota pozície v USD = amount × páka + smer × pnl = units × rate × fx, takže
+    fx = (amount × páka ± pnl) / (units × rate). Pri USD tituloch vyjde ~1 —
+    odchýlky do 3 % (poplatky, zaokrúhlenie) sa berú ako presne 1, aby sa
+    americké tituly nikdy nedeformovali. Bez dát → 1 (pôvodné správanie).
+    """
+    try:
+        exposure = float(units or 0) * float(rate or 0)
+        if exposure <= 0:
+            return 1.0
+        value = float(amount or 0) * float(leverage or 1) + (1 if is_buy else -1) * float(pnl or 0)
+        fx = value / exposure
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(fx) or fx <= 0.001 or fx >= 1000 or abs(fx - 1) < 0.03:
+        return 1.0
+    return round(fx, 6)
+
+
 def _portfolio_disk_path(account: str):
     return PORTFOLIO_DISK_CACHE_DIR / f"processed_{account}"
 
@@ -2405,8 +2427,9 @@ def get_portfolio(account: str = Query("1"), refresh: int = Query(0)):
                 current_rate = None
         prev_close = (_get_market_prev_close(sym, asset_type, instrument_id=iid)
                       if sym and not sym.isdigit() else None)
+        price_fx = _position_price_fx(amount, pos.get("leverage", 1), pnl, units_val, current_rate, is_buy)
         if prev_close and current_rate and units_val:
-            daily_pnl = round((current_rate - prev_close) * float(units_val) * (1 if is_buy else -1), 2)
+            daily_pnl = round((current_rate - prev_close) * float(units_val) * (1 if is_buy else -1) * price_fx, 2)
         else:
             daily_pnl = 0.0
 
@@ -2424,6 +2447,7 @@ def get_portfolio(account: str = Query("1"), refresh: int = Query(0)):
             "currentRate":  current_rate,
             "previousClose": prev_close,
             "dailyPnl":     daily_pnl,
+            "priceFx":      price_fx,
             # Týždenné % sa počíta vo frontende z ceny titulu, nie z pozície —
             # nezávisí od nákupu v priebehu týždňa (rozhodnutie používateľa).
             "weeklyClose":  _etoro_official_weekly_close(iid)

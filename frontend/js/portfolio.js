@@ -1953,15 +1953,53 @@ async function resyncPortfolioSnapshots() {
       preparePortfolioSnapshot(data);
       portfolioAccountData[acct] = data;
       if (typeof rememberLiveInstruments === 'function') rememberLiveInstruments(data.positions);
+      // Panel Portfólia drží vlastný `s.data` — bez tohto ostala tabuľka aj
+      // súhrn (cash, P/L) na snapshote z načítania stránky, kým hlavička už
+      // mala čerstvý.
+      const panels = Object.entries(portState).filter(([, st]) => String(st.account) === acct && st.data && !st.loading);
+      if (panels.length) {
+        try { await hydrateOrderRates(data, acct); } catch (e) {}
+        if (typeof rememberLiveInstruments === 'function') rememberLiveInstruments(data.orders);
+      }
+      for (const [pid, st] of panels) {
+        if (st.loading || String(st.account) !== acct) continue;
+        st.data = data;
+        // Prekreslenie panela by bez tohto vrátilo posunutú tabuľku na začiatok.
+        const cont = document.getElementById('port-inner-' + pid);
+        const scrolled = [];
+        for (let el = cont; el; el = el.parentElement) if (el.scrollTop) scrolled.push([el, el.scrollTop, el.scrollLeft]);
+        const inner = cont ? [...cont.querySelectorAll('*')].filter(el => el.scrollTop || el.scrollLeft)
+          .map(el => [el.className, el.scrollTop, el.scrollLeft]) : [];
+        try { renderPortPanel(pid); } catch (e) {}
+        for (const [el, top, left] of scrolled) { el.scrollTop = top; el.scrollLeft = left; }
+        for (const [cls, top, left] of inner) {
+          try {
+            const el = typeof cls === 'string' && cls.trim() && cont.querySelector('.' + cls.trim().split(/\s+/).join('.'));
+            if (el) { el.scrollTop = top; el.scrollLeft = left; }
+          } catch (e) {}
+        }
+      }
     } catch (e) { /* fail-soft: ďalší pokus o 5 minút */ }
   }
   if (typeof updateHeaderEquities === 'function') updateHeaderEquities();
   if (typeof updateHomeKpiLive === 'function') updateHomeKpiLive();
 }
 
+// Snapshot zo serverovej cache môže byť až 24 h starý (2026-12-10: cash $0,91
+// a P/L o ~$300 vyšší než eToro, nikto ho neobnovil). Interval 5 min nestačí:
+// po otvorení stránky alebo návrate na kartu sa ukazoval starý stav. Preto
+// resync aj krátko po štarte a pri návrate na kartu, ak je posledný starší.
+function resyncPortfolioIfStale() {
+  if (Date.now() - _lastResyncAt >= PORTFOLIO_RESYNC_MS) resyncPortfolioSnapshots();
+}
+
 function startPortfolioResync() {
   if (_portfolioResyncTimer) return;
   _portfolioResyncTimer = setInterval(resyncPortfolioSnapshots, PORTFOLIO_RESYNC_MS);
+  setTimeout(resyncPortfolioIfStale, 8000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') resyncPortfolioIfStale();
+  });
 }
 
 function preparePortfolioSnapshot(data) {
@@ -2010,7 +2048,14 @@ function estimatePositionLivePnl(pos, livePrice, priceObj) {
   if (!Number.isFinite(livePrice) || livePrice <= 0 || !snapshotRate || !units) return snapshotPnl;
   const direction = pos.isBuy === false ? -1 : 1;
   const valuationPrice = valuationPriceForDirection(direction, livePrice, priceObj);
-  return snapshotPnl + (valuationPrice - snapshotRate) * units * direction;
+  return snapshotPnl + (valuationPrice - snapshotRate) * units * direction * positionPriceFx(pos);
+}
+
+// USD za jednotku ceny (backend `priceFx`, odvodené z amount/pnl/units/rate).
+// Cena NOVO-B.CO je v DKK, P/L v USD — bez prepočtu bol pohyb ~7× nadsadený.
+function positionPriceFx(pos) {
+  const fx = Number(pos?.priceFx);
+  return Number.isFinite(fx) && fx > 0 ? fx : 1;
 }
 
 function recalcPortfolioLiveSummary(data) {

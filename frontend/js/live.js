@@ -203,7 +203,7 @@ function updatePositionRowsWithLive(rows, livePrice, priceObj) {
     const direction = pos.isBuy === false ? -1 : 1;
     const dailyValuationPrice = valuationPriceForDirection(direction, livePrice, priceObj);
     if (Number.isFinite(previousClose) && previousClose > 0 && Number.isFinite(units) && units > 0) {
-      pos._liveDailyPnl = (dailyValuationPrice - previousClose) * units * direction;
+      pos._liveDailyPnl = (dailyValuationPrice - previousClose) * units * direction * positionPriceFx(pos);
       pos.dailyPnl = pos._liveDailyPnl;
     }
   }

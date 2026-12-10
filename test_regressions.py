@@ -6649,5 +6649,24 @@ class NewsThesisGuardRegressionTests(unittest.TestCase):
         self.assertEqual([(a["ticker"], a["kind"]) for a in alerts], [("SMCI", "thesis"), ("NCLH", "guidance_down")])
 
 
+class PositionPriceFxRegressionTests(unittest.TestCase):
+    """Reálne čísla z eToro 2026-12-10: NOVO-B.CO je v DKK, P/L v USD."""
+
+    def test_non_usd_position_gets_conversion(self):
+        fx = tb._position_price_fx(50.0, 1, 5.05, 1.317193, 288.3, True)
+        self.assertAlmostEqual(fx, 0.145, places=3)
+
+    def test_usd_like_position_stays_exactly_one(self):
+        self.assertEqual(tb._position_price_fx(160.0, 1, 7.46, 2.536461, 66.02, True), 1.0)
+        # Poplatok/zaokrúhlenie do 3 % nesmie americký titul deformovať.
+        self.assertEqual(tb._position_price_fx(40.0, 1, -1.0, 2.0, 20.0, True), 1.0)
+
+    def test_short_and_missing_data(self):
+        # Short: hodnota = amount - pnl.
+        self.assertAlmostEqual(tb._position_price_fx(100.0, 1, 10.0, 10.0, 60.0, False), 0.15, places=6)
+        self.assertEqual(tb._position_price_fx(100.0, 1, 0, 0, 0, True), 1.0)
+        self.assertEqual(tb._position_price_fx(None, None, None, None, None, True), 1.0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
